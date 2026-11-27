@@ -87,6 +87,17 @@ button.mini{padding:7px 10px;font-size:13px}
 .vsrow{display:flex;align-items:center;justify-content:center;gap:6px;margin-top:6px}
 .vsrow .team{margin-top:0}
 .intro[hidden]{display:none}
+/* 試合が終わったときの大きな文字(v=24) */
+.over{position:absolute;inset:0;z-index:6;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;background:rgba(20,14,8,.62);color:#fff;text-align:center;cursor:pointer;animation:ovfade .25s ease-out}
+.over[hidden]{display:none}
+.over .big{font-size:clamp(34px,11vw,52px);font-weight:900;letter-spacing:2px;line-height:1.1;padding:0 12px;word-break:break-all;-webkit-text-stroke:2px #3a2410;paint-order:stroke fill;text-shadow:0 4px 0 #3a2410,0 0 24px rgba(0,0,0,.6);animation:ovpop .45s cubic-bezier(.2,1.6,.4,1)}
+.over.win .big{color:#ffd24a}
+.over.lose .big{color:#9fb4c8}
+.over.draw .big{color:#e8dcc4}
+.over .why{font-size:15px;font-weight:700;text-shadow:0 2px 4px #000}
+.over .tap{font-size:12px;opacity:.75;margin-top:6px}
+@keyframes ovfade{from{opacity:0}to{opacity:1}}
+@keyframes ovpop{0%{transform:scale(.3);opacity:0}100%{transform:scale(1);opacity:1}}
 /* オンライン対戦(v=12〜) */
 input{font:inherit;width:100%;padding:10px;margin:4px 0;border-radius:10px;border:1px solid var(--bd);background:var(--card);color:var(--tx)}
 hr{border:0;border-top:1px solid var(--bd);margin:10px 0}

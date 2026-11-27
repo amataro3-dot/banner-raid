@@ -158,6 +158,7 @@ const I18N = {
   '部屋を出る': ['Leave room', '방 나가기'],
   '本当に出る？': ['Really leave?', '정말 나갈래요?'],
   '相手がいなくなった': ['Your opponent left', '상대가 나갔어요'],
+  'タップで次へ': ['Tap to continue', '탭해서 다음으로'],
   'なまえ': ['Name', '이름'],
   '部屋を作る': ['Create a room', '방 만들기'],
   '部屋コード(4けた)': ['Room code (4 digits)', '방 코드 (4자리)'],

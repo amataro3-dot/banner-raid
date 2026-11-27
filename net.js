@@ -144,6 +144,8 @@ function netRoute() {
   if (netScreen === 'watch' && netMyGame()) netStopWatch(true);
   // 対戦中・観戦中
   if (B && B.online && NET.gid && !B.over && (netScreen === 'play' || netScreen === 'watch')) { netCheckGone(); return; }
+  // 試合が終わって「〇〇 WIN!」を出しているあいだは、ほかの画面に切りかえない(結果の画面に進むと netScreen = 'end')
+  if (B && B.online && B.over && (netScreen === 'play' || netScreen === 'watch')) return;
   if (netScreen === 'end') return;   // 結果の画面は「つづける」を押すまでそのまま
   if (m.state === 'lobby') return netLobby();
   // 試合の進行(ホスト): トーナメントの次の回戦・優勝

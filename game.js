@@ -454,7 +454,7 @@ function play(opt) {
     <div class="hp foe"><span>${T('相手の城')}</span><i><b id="hc"></b></i><em id="hcn"></em></div>
     <div class="dim" id="ht">5:00</div>
   </div>
-  <div class="board"><canvas id="cv"></canvas><div id="toasts"></div><div id="intro" class="intro"></div></div>
+  <div class="board"><canvas id="cv"></canvas><div id="toasts"></div><div id="intro" class="intro"></div><div id="over" class="over" hidden></div></div>
   <div class="hud">
     <div class="hp me"><span>${T('自分の城')}</span><i><b id="hb"></b></i><em id="hbn"></em></div>
     <div class="coin">💰 <b id="hm">0</b></div>
@@ -558,7 +558,7 @@ function loop(now) {
   for (const t of toasts) t.t -= dt;
   toasts = toasts.filter(t => t.t > 0);
   draw(); hud();
-  if (B.over) { raf = 0; if (B.over === 'quit') home(); else setTimeout(end, 900); return; }
+  if (B.over) { raf = 0; if (B.over === 'quit') home(); else showOver(); return; }
   if (B.online) netHud();
   raf = requestAnimationFrame(loop);
 }
@@ -803,6 +803,30 @@ function bar(x, y, p, col, w) {
   cx.fillStyle = col; cx.fillRect(px, y, w * Math.max(0, Math.min(1, p)), h);
 }
 
+/* ---------- 試合が終わったときの大きな文字(v=24) ----------
+   戦場を止めたまま暗くして「〇〇 WIN!」/「LOSE」/「DRAW」を出し、OVER_SHOW 秒たったら(タップならすぐ)結果の画面へ。
+   文字は3つの言語で同じ。勝ちの名前: ひとりは YOU、オンラインは自分の名前(チーム戦はチームの名前)、観戦は勝った側の名前 */
+const OVER_SHOW = 2.5;
+function overWhy() {
+  return B.forfeit ? T('相手がいなくなった') : B.castle[1 - MS] <= 0 ? T('相手の城を落とした！') : B.castle[MS] <= 0 ? T('城を落とされた…') : T('時間切れ。城のHPでくらべた');
+}
+function showOver() {
+  const el = $('over'); if (!el) return end();
+  const r0 = B.over, spec = ME < 0;
+  const winSide = r0 === 'win' ? 0 : r0 === 'lose' ? 1 : -1;
+  let big, cls;
+  if (winSide < 0) { big = 'DRAW'; cls = 'draw'; }
+  else if (spec || winSide === MS) { big = (B.online || spec ? sideName(winSide) : 'YOU') + ' WIN!'; cls = 'win'; }
+  else { big = 'LOSE'; cls = 'lose'; }
+  el.className = 'over ' + cls;
+  el.innerHTML = `<div class="big">${esc(big)}</div><div class="why">${esc(overWhy())}</div><div class="tap">${T('タップで次へ')}</div>`;
+  el.hidden = false;
+  let done = false;
+  const go = () => { if (done) return; done = true; clearTimeout(tm); end(); };
+  const tm = setTimeout(go, OVER_SHOW * 1000);
+  el.onclick = go;
+}
+
 /* ---------- 画面: 結果 ---------- */
 const teamImgs = side => B.pl.map((P, i) => P.side !== side ? '' : `<span class="tm">${P.deck.map(k => `<img src="${imgSrc(UNITS[k].stats[lvOf(i, k) - 1].img)}" alt="">`).join('')}</span>`).join('');
 /* 陣営の名前: ひとりで練習は「自分」「CPU」、オンラインは参加した人の名前(net.js) */
@@ -815,7 +839,7 @@ function end() {
   const r = MS && r0 === 'win' ? 'lose' : MS && r0 === 'lose' ? 'win' : r0;
   const winSide = r0 === 'win' ? 0 : r0 === 'lose' ? 1 : -1;
   const ttl = spec ? (winSide < 0 ? T('引き分け') : T('{name} の勝ち！', { name: sideName(winSide) })) : r === 'win' ? T('🏆 勝利！') : r === 'lose' ? T('🏳️ 敗北…') : T('引き分け');
-  const why = B.forfeit ? T('相手がいなくなった') : B.castle[1 - MS] <= 0 ? T('相手の城を落とした！') : B.castle[MS] <= 0 ? T('城を落とされた…') : T('時間切れ。城のHPでくらべた');
+  const why = overWhy();
   app.innerHTML = `
   <h1 class="title">${esc(ttl)}</h1>
   <div class="card">
