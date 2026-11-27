@@ -217,24 +217,27 @@ function netLobby() {
 function netHostStart() {
   const m = NET.meta, order = netOrder(), r = (m.round || 0) + 1, lanes = m.lanes || 2, mode = m.mode || 'floor';
   const seed = () => Math.floor(Math.random() * 0x7fffffff) | 1;
-  const up = { 'meta/state': 'play', 'meta/round': r, 'meta/champ': null, games: null, picks: null, tour: null, cmds: null, fr: null, hash: null };
+  /* games・tour は、前の回のものを消して新しいものに入れかえるので、まるごと1つの値として書く。
+     (本物の Firebase は、1回の update で「games: null」と「games/r1A」のような親と子を同時に書くとエラーになる。v=23 で直した) */
+  const games = {}, tour = {};
   if (mode === 'floor') {
     for (const f of FLOORS) {
       const a = order.find(id => NET.players[id].seat === f + '0'), b = order.find(id => NET.players[id].seat === f + '1');
-      if (a && b) up['games/r' + r + f] = { round: r, seed: seed(), lanes, s0: a, s1: b, label: f };
+      if (a && b) games['r' + r + f] = { round: r, seed: seed(), lanes, s0: a, s1: b, label: f };
     }
   } else if (mode === 'team') {
     const t = [0, 1].map(n => order.filter(id => NET.players[id].team === n));
-    up['games/r' + r + 'T'] = { round: r, seed: seed(), lanes, s0: t[0].join(','), s1: t[1].join(','), label: 'T' };
+    games['r' + r + 'T'] = { round: r, seed: seed(), lanes, s0: t[0].join(','), s1: t[1].join(','), label: 'T' };
   } else {
     // トーナメント: くじびき。2の何乗かにそろえて、足りないぶんは不戦勝('')。組は (i, size/2+i) にして、不戦勝が1つの組に固まらないようにする
     const ids = order.slice().sort(() => Math.random() - 0.5);
     let size = 2; while (size < ids.length) size *= 2;
     const pairs = []; for (let i = 0; i < size / 2; i++) pairs.push(ids[i] || '', ids[size / 2 + i] || '');
-    up['tour/1'] = pairs.join(',');
-    Object.assign(up, netTourGames(r, 1, pairs, lanes));
+    tour[1] = pairs.join(',');
+    for (const [k, g] of Object.entries(netTourGames(r, 1, pairs, lanes))) games[k.slice('games/'.length)] = g;
   }
-  NET.ref.update(up);
+  const up = { 'meta/state': 'play', 'meta/round': r, 'meta/champ': null, games, tour: Object.keys(tour).length ? tour : null, picks: null, cmds: null, fr: null, hash: null };
+  NET.ref.update(up).catch(e => console.warn('はじめる', e));
 }
 function netTourGames(r, tr, pairs, lanes) {
   const up = {};
