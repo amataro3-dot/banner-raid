@@ -665,7 +665,7 @@ function draw() {
 const VIZ = { m: new Map(), falls: [], t: 0, white: new Map() };
 let UNIT_H = 0.78;   // 人型キャラの背の高さ(道の幅に対する割合)
 function backImg(key) { const im = img(key + '-b'); return im.complete && im.naturalWidth ? im : null; }
-const BACK_KEYS = new Set(['knight', 'archer', 'sword', 'mage', 'lancer', 'cleric']);   // 後ろ向きの絵があるキャラ(テスト中)
+const BACK_KEYS = new Set(['knight', 'archer', 'sword', 'mage', 'lancer', 'cleric', 'golem', 'bard', 'merchant', 'engineer']);   // 後ろ向きの絵があるキャラ(テスト中)
 /* 白いシルエット(光るとき用) */
 function whiteOf(im) {
   let c = VIZ.white.get(im);
@@ -681,7 +681,7 @@ function unitDraw(u, vdt) {
   let im = img(u.img);
   if (mine && BACK_KEYS.has(u.img)) im = backImg(u.img) || im;
   const ok = im.complete && im.naturalWidth;
-  const tall = ok && im.naturalHeight > im.naturalWidth * 1.15;
+  const tall = ok && im.naturalHeight > im.naturalWidth * 0.75;   // 新しい人型の絵(前の顔だけの絵は 176×100 で横長)
   let w = SPR() * (u.d.size || 1), h = w * 100 / 176;
   if (tall) { h = SPR() * UNIT_H * (u.d.size || 1); w = h * im.naturalWidth / im.naturalHeight; }
   let v = VIZ.m.get(u.id);
