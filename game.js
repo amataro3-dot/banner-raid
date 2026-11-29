@@ -195,7 +195,7 @@ function sim() {
       const hurtAllies = live.filter(a => a.side === s && a.hp > 0 && !a.wall && a.lane === u.lane && a.hp < a.max && Math.abs(a.p - u.p) <= d.range);
       if (hurtAllies.length && u.atkT <= 0) {
         if (d.healAll) hurtAllies.forEach(a => { a.hp = Math.min(a.max, a.hp + d.heal); B.fx.push({ ring: '#4caf50', p: a.p, x: a.x, l: u.lane, t: 0.35 }); });
-        else { const a = hurtAllies.sort((a1, a2) => a1.hp / a1.max - a2.hp / a2.max || a1.id - a2.id)[0]; a.hp = Math.min(a.max, a.hp + d.heal); B.fx.push({ line: '#4caf50', p: u.p, x: u.x, p2: a.p, x2: a.x, l: u.lane, t: 0.25 }); }
+        else { const a = hurtAllies.sort((a1, a2) => a1.hp / a1.max - a2.hp / a2.max || a1.id - a2.id)[0]; a.hp = Math.min(a.max, a.hp + d.heal); B.fx.push({ k: u.k, line: '#4caf50', p: u.p, x: u.x, p2: a.p, x2: a.x, l: u.lane, t: 0.25 }); }
         u.atkT = d.rate; u.act = 0.2;
       }
     } else if (d.haste) {
@@ -203,7 +203,7 @@ function sim() {
       // バードも弱く攻撃する(いちばん近い相手、いなければ城)
       if (d.dmg && u.atkT <= 0) {
         const inR = foes.filter(([v, g]) => g <= d.range).sort((a1, a2) => a1[1] - a2[1] || a1[0].id - a2[0].id);
-        if (inR.length) { hurt(inR[0][0], d.dmg * power[s], s); B.fx.push({ line: '#c9a6ff', p: u.p, x: u.x, p2: inR[0][0].p, x2: inR[0][0].x, l: u.lane, t: 0.15 }); u.atkT = d.rate; u.act = 0.2; }
+        if (inR.length) { hurt(inR[0][0], d.dmg * power[s], s); B.fx.push({ k: u.k, line: '#c9a6ff', p: u.p, x: u.x, p2: inR[0][0].p, x2: inR[0][0].x, l: u.lane, t: 0.3 }); u.atkT = d.rate; u.act = 0.2; }
         else if (castleGap <= d.range) { B.castle[o] = Math.max(0, B.castle[o] - d.dmg * power[s]); u.atkT = d.rate; u.act = 0.2; }
       }
     } else if (d.slow) {
@@ -228,10 +228,10 @@ function sim() {
         if (d.pierce && tgt !== 'castle') {
           const ts = inR.slice(0, d.pierce).map(a => a[0]);   // inR は近い順にならんでいる
           for (const v of ts) { hurt(v, dmg, s); slowIt(v); if (v.d.reflect) hurt(u, dmg * v.d.reflect, o); }
-          B.fx.push({ line: '#fff', p: u.p, x: u.x, p2: ts[ts.length - 1].p, x2: ts[ts.length - 1].x, l: u.lane, t: 0.18 });
+          B.fx.push({ k: u.k, line: '#fff', p: u.p, x: u.x, p2: ts[ts.length - 1].p, x2: ts[ts.length - 1].x, l: u.lane, t: 0.18 });
         } else if (tgt === 'castle') {
           B.castle[o] = Math.max(0, B.castle[o] - dmg);
-          B.fx.push({ line: d.range > 8 ? '#ffd166' : '#fff', p: u.p, x: u.x, p2: homeP(o, u.lane), x2: u.x * 0.3, l: u.lane, t: 0.15 });
+          B.fx.push({ k: u.k, line: d.range > 8 ? '#ffd166' : '#fff', p: u.p, x: u.x, p2: homeP(o, u.lane), x2: u.x * 0.3, l: u.lane, t: d.range > 8 ? 0.3 : 0.15 });
         } else {
           hurt(tgt, dmg, s); slowIt(tgt);
           if (tgt.d.reflect) hurt(u, dmg * tgt.d.reflect, o);
@@ -239,7 +239,7 @@ function sim() {
             for (const [v] of foes) if (v !== tgt && Math.abs(v.p - tgt.p) <= d.splash) { hurt(v, dmg * 0.6, s); slowIt(v); }
             B.fx.push({ ring: '#b06cff', p: tgt.p, x: tgt.x, r: d.splash, l: u.lane, t: 0.3 });
           }
-          B.fx.push({ line: d.range > 8 ? '#ffd166' : '#fff', p: u.p, x: u.x, p2: tgt.p, x2: tgt.x, l: u.lane, t: 0.15 });
+          B.fx.push({ k: u.k, line: d.range > 8 ? '#ffd166' : '#fff', p: u.p, x: u.x, p2: tgt.p, x2: tgt.x, l: u.lane, t: d.range > 8 ? 0.3 : 0.25 });
         }
         u.atkT = d.rate; u.act = 0.2;
       }
@@ -445,6 +445,7 @@ function act(a, k, lane) {
 /* opt を渡すとオンライン対戦(newBattle の opt と同じ。opt.side が自分の陣営) */
 function play(opt) {
   newBattle(opt ? opt.seed : (Date.now() & 0x7fffffff) | 1, opt && { online: opt });
+  VIZ.m.clear(); VIZ.falls = [];
   ME = opt ? opt.me : 0; MS = opt ? opt.view : 0;
   // 戻るボタン: ゲームをやめる(オンラインは部屋から出る。✕ と同じ)
   BackGuard.set('game', opt ? netLeaveToEntry : () => { B.over = 'quit'; home(); });
@@ -620,26 +621,29 @@ function draw() {
   castle(Y(homeP(1 - MS)), 1); castle(Y(homeP(MS)), 0);
   // キャラ(奥=上から順に)
   const us = B.units.slice().sort((a, b) => Y(a.p) - Y(b.p) || a.id - b.id);
+  const now = performance.now() / 1000, vdt = Math.min(0.1, now - (VIZ.t || now)); VIZ.t = now;
+  // 斬りあとは、キャラより先にかく(キャラのうしろに見える)
+  if (SLASH_UNDER) for (const f of B.fx) if (f.line && fxKind(f) === 'slash') fxLine(f);
+  const alive = new Set();
   for (const u of us) {
     if (u.wall) { fence(u); continue; }
-    const im = img(u.img);
-    const w = SPR() * (u.d.size || 1), h = w * 100 / 176;
-    const x = X(u.x, u.lane), y = Y(u.p) - (u.act > 0 ? (u.side !== MS ? -3 : 3) : 0);
-    // 足もとの影: 自分は青、相手は赤
-    cx.fillStyle = u.side !== MS ? 'rgba(220,40,40,.55)' : 'rgba(40,130,230,.55)';
-    cx.beginPath(); cx.ellipse(x - w * 0.08, y + h * 0.42, w * 0.26, h * 0.13, 0, 0, 7); cx.fill();
-    if (u.slowT > 0) { cx.fillStyle = 'rgba(124,200,255,.35)'; cx.beginPath(); cx.ellipse(x, y, w * 0.3, h * 0.45, 0, 0, 7); cx.fill(); }
-    if (im.complete && im.naturalWidth) {
-      if (u.hitT > 0) cx.globalAlpha = 0.55;
-      cx.drawImage(im, x - w / 2, y - h / 2, w, h);
-      cx.globalAlpha = 1;
-    }
-    bar(x, y - h * 0.5 - 4, u.hp / u.max, u.side !== MS ? '#e74c3c' : '#3fa9f5', w * 0.5);
+    alive.add(u.id);
+    unitDraw(u, vdt);
+  }
+  // 倒れたキャラ: おもちゃがパタンと倒れるように
+  for (const [id, v] of VIZ.m) if (!alive.has(id)) { VIZ.m.delete(id); if (v.im) VIZ.falls.push({ ...v, ft: 0 }); }
+  VIZ.falls = VIZ.falls.filter(f => (f.ft += vdt) < 0.55);
+  for (const f of VIZ.falls) {
+    const k = Math.min(1, f.ft / 0.3);
+    cx.save(); cx.globalAlpha = 1 - Math.max(0, (f.ft - 0.3) / 0.25);
+    cx.translate(f.x, f.y + f.h * 0.5); cx.rotate(f.fdir * k * k * Math.PI / 2);
+    if (f.im) cx.drawImage(f.im, -f.w / 2, -f.h, f.w, f.h);
+    cx.restore();
   }
   // 攻撃などの演出
   for (const f of B.fx) {
     cx.globalAlpha = Math.min(1, f.t * 4);
-    if (f.line) { cx.strokeStyle = f.line; cx.lineWidth = 2; cx.beginPath(); cx.moveTo(X(f.x, f.l), Y(f.p)); cx.lineTo(X(f.x2, f.l), Y(f.p2)); cx.stroke(); }
+    if (f.line && !(SLASH_UNDER && fxKind(f) === 'slash')) fxLine(f);
     if (f.ring) { cx.strokeStyle = f.ring; cx.lineWidth = 2; cx.beginPath(); const r = (f.r ? f.r / LANE * (BOT() - TOP()) : W * 0.06); cx.ellipse(X(f.x, f.l), Y(f.p), Math.min(r, ROAD() * 0.5), r, 0, 0, 7); cx.stroke(); }
     if (f.txt) { cx.fillStyle = '#ffe066'; cx.font = `bold ${Math.round(SPR() * 0.22)}px sans-serif`; cx.textAlign = 'center'; cx.fillText(f.txt, X(f.x, f.l), Y(f.p) - SPR() * 0.35 - (0.5 - f.t) * 20); }
     if (f.boom) { cx.fillStyle = '#fff3'; cx.beginPath(); cx.arc(X(f.x, f.l), Y(f.p), SPR() * 0.25 * (1.4 - f.t), 0, 7); cx.fill(); }
@@ -653,6 +657,131 @@ function draw() {
     }
     cx.globalAlpha = 1;
   }
+}
+/* ---------- キャラの絵と動き(見た目だけ。戦場の計算には使わない) ----------
+   - 自分のキャラは後ろ向き(img + '-b')、相手のキャラは前向き。後ろ向きの絵がないキャラは前向きのまま
+   - 歩く: ぴょこぴょこ上下 + 少し左右にかたむく(おもちゃの歩き方) / 攻撃: 前に踏みこんで戻る(u.act)
+   - やられた: 白く光って、少しうしろへ(u.hitT) / 倒れた: パタンと倒れて消える(VIZ.falls) */
+const VIZ = { m: new Map(), falls: [], t: 0, white: new Map() };
+let UNIT_H = 0.95;   // 人型キャラの背の高さ(道の幅に対する割合)
+function backImg(key) { const im = img(key + '-b'); return im.complete && im.naturalWidth ? im : null; }
+const BACK_KEYS = new Set(['knight', 'archer']);   // 後ろ向きの絵があるキャラ(テスト中)
+/* 白いシルエット(光るとき用) */
+function whiteOf(im) {
+  let c = VIZ.white.get(im);
+  if (!c) {
+    c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
+    const g = c.getContext('2d'); g.drawImage(im, 0, 0); g.globalCompositeOperation = 'source-in'; g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+    VIZ.white.set(im, c);
+  }
+  return c;
+}
+function unitDraw(u, vdt) {
+  const mine = u.side === MS;
+  let im = img(u.img);
+  if (mine && BACK_KEYS.has(u.img)) im = backImg(u.img) || im;
+  const ok = im.complete && im.naturalWidth;
+  const tall = ok && im.naturalHeight > im.naturalWidth * 1.15;
+  let w = SPR() * (u.d.size || 1), h = w * 100 / 176;
+  if (tall) { h = SPR() * UNIT_H * (u.d.size || 1); w = h * im.naturalWidth / im.naturalHeight; }
+  let v = VIZ.m.get(u.id);
+  if (!v) { v = { lp: u.p, ph: Math.random() * 6, mv: 0 }; VIZ.m.set(u.id, v); }
+  const moving = Math.abs(u.p - v.lp) > 1e-4; v.lp = u.p;
+  v.mv = Math.max(0, Math.min(1, v.mv + (moving ? vdt * 8 : -vdt * 8)));   // 歩いている度合い(なめらかに)
+  if (moving) v.ph += vdt * 13;
+  const fwd = mine ? -1 : 1;   // 画面での前(自分は上へ進む)
+  const atk = u.act > 0 ? Math.sin(Math.PI * (1 - u.act / 0.2)) : 0;   // 攻撃: 0 → 1 → 0
+  const hit = u.hitT > 0 ? u.hitT / 0.12 : 0;
+  const bob = tall ? -Math.abs(Math.sin(v.ph)) * h * 0.07 * v.mv : 0;
+  const x = X(u.x, u.lane);
+  const y = Y(u.p) + bob + fwd * atk * h * 0.16 - fwd * hit * h * 0.05;
+  const rot = tall ? Math.sin(v.ph) * 0.07 * v.mv + (mine ? 1 : -1) * atk * 0.12 : 0;
+  // 足もとの影: 自分は青、相手は赤
+  cx.fillStyle = mine ? 'rgba(40,130,230,.55)' : 'rgba(220,40,40,.55)';
+  cx.beginPath();
+  if (tall) cx.ellipse(x, Y(u.p) + h * 0.46, w * 0.42 * (1 - 0.15 * Math.abs(Math.sin(v.ph)) * v.mv), h * 0.08, 0, 0, 7);
+  else cx.ellipse(x - w * 0.08, y + h * 0.42, w * 0.26, h * 0.13, 0, 0, 7);
+  cx.fill();
+  if (u.slowT > 0) { cx.fillStyle = 'rgba(124,200,255,.35)'; cx.beginPath(); cx.ellipse(x, y, w * 0.3, h * 0.45, 0, 0, 7); cx.fill(); }
+  if (ok) {
+    cx.save(); cx.translate(x, y + h * 0.5); cx.rotate(rot);   // 足もとを中心にかたむける
+    cx.drawImage(im, -w / 2, -h, w, h);
+    if (hit > 0) { cx.globalAlpha = Math.min(1, hit) * 0.85; cx.drawImage(whiteOf(im), -w / 2, -h, w, h); }
+    cx.restore();
+  }
+  Object.assign(v, { x, y, w, h, im: ok ? im : null, dead: !!u.dead, fdir: mine ? -1 : 1 });
+  bar(x, y - h * 0.5 - 4, u.hp / u.max, mine ? '#3fa9f5' : '#e74c3c', Math.max(w, SPR() * 0.5) * 0.5);
+}
+/* 攻撃の演出: 矢・魔法の玉・突き・斬りあと・音符・回復の光 */
+const SHOT = { archer: 'arrow', sniper: 'arrow', skeleton: 'arrow', mage: 'orb', frost: 'orb', bard: 'note', cleric: 'heal', lancer: 'thrust' };
+const fxKind = f => SHOT[f.k] || (f.line === '#ffd166' ? 'arrow' : f.line === '#4caf50' ? 'heal' : 'slash');
+let SLASH_UNDER = true, SLASH_BACK = 0.8;   // 斬りあと: キャラのうしろにかく / 中心を相手からどれだけ手前にするか(R の何倍)
+function fxLine(f) {
+  const x1 = X(f.x, f.l), y1 = Y(f.p), x2 = X(f.x2, f.l), y2 = Y(f.p2);
+  const kind = fxKind(f);
+  const life = { slash: 0.25, thrust: 0.18, heal: 0.25 }[kind] || 0.3, k = Math.max(0, 1 - f.t / life);   // 0 → 1(出ている長さは sim の t と同じ)
+  const s = SPR();
+  cx.save(); cx.globalAlpha = 1;
+  if (kind === 'arrow' || kind === 'orb' || kind === 'note' || kind === 'heal') {
+    const q = Math.min(1, k * 1.4), px = x1 + (x2 - x1) * q, py = y1 + (y2 - y1) * q - Math.sin(q * Math.PI) * s * (kind === 'arrow' ? 0.25 : 0.1);
+    if (q >= 1) { cx.globalAlpha = Math.max(0, 1 - (k - 0.71) / 0.29); }
+    if (kind === 'arrow') {
+      const a = Math.atan2(y2 - y1, x2 - x1); cx.translate(px, py); cx.rotate(a);
+      cx.fillStyle = '#6b4423'; cx.fillRect(-s * 0.16, -1, s * 0.3, 2);
+      cx.fillStyle = '#ddd'; cx.beginPath(); cx.moveTo(s * 0.16, 0); cx.lineTo(s * 0.08, -3); cx.lineTo(s * 0.08, 3); cx.fill();
+      cx.fillStyle = '#e8e2c8'; cx.fillRect(-s * 0.18, -3, 4, 6);
+    } else if (kind === 'orb') {
+      const col = f.k === 'frost' ? '124,200,255' : '176,108,255', r = s * 0.09;
+      const g = cx.createRadialGradient(px, py, 0, px, py, r * 2.2); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.35, `rgba(${col},1)`); g.addColorStop(1, `rgba(${col},0)`);
+      cx.fillStyle = g; cx.beginPath(); cx.arc(px, py, r * 2.2, 0, 7); cx.fill();
+    } else {
+      cx.fillStyle = kind === 'note' ? '#c9a6ff' : '#7ddc82'; cx.font = `bold ${Math.round(s * 0.24)}px sans-serif`; cx.textAlign = 'center'; cx.textBaseline = 'middle';
+      cx.fillText(kind === 'note' ? '♪' : '✚', px, py);
+    }
+  } else if (kind === 'thrust') {
+    cx.globalAlpha = 1 - k; cx.strokeStyle = '#fff'; cx.lineWidth = 3; cx.lineCap = 'round';
+    cx.beginPath(); cx.moveTo(x1 + (x2 - x1) * 0.2, y1 + (y2 - y1) * 0.2); cx.lineTo(x1 + (x2 - x1) * Math.min(1, 0.4 + k), y1 + (y2 - y1) * Math.min(1, 0.4 + k)); cx.stroke();
+  } else slash(x1, y1, x2, y2, k, s);
+  cx.restore();
+}
+/* 斬りあと: 大きな三日月 + 外と内に細い流線。小さいキャンバスにかいて、ドットのまま拡大する(ギザギザのシャギー) */
+const SLASH_C = document.createElement('canvas');
+function slash(x1, y1, x2, y2, k, s) {
+  const px = Math.max(2, Math.round(s / 24));          // ドット1つの大きさ(画面の点)
+  const R = s * 0.62, n = Math.ceil(R * 2.8 / px);    // 小さいキャンバスの大きさ
+  SLASH_C.width = SLASH_C.height = n;
+  const g = SLASH_C.getContext('2d'), c = n / 2, r = R / px;
+  const dir = Math.atan2(y2 - y1, x2 - x1);              // 攻撃の向き
+  const sweep = Math.min(1, k * 2.6);                    // ふりぬく(最初の4割で)
+  const fade = k < 0.45 ? 1 : 1 - (k - 0.45) / 0.55;
+  // 三日月の帯: rr = 半径、th = いちばん太いところ、t0〜t1 = 帯の長さ
+  const band = (rr, th, t0, t1, col) => {
+    const a0 = dir - 1.35, a1 = dir + 1.35, pts = [], inn = [];
+    const tEnd = t0 + (t1 - t0) * sweep;
+    for (let i = 0; i <= 24; i++) {
+      const t = t0 + (tEnd - t0) * i / 24, a = a0 + (a1 - a0) * t, w = th * Math.sin(Math.PI * (t - t0) / (t1 - t0));
+      pts.push([c + Math.cos(a) * rr, c + Math.sin(a) * rr]); inn.push([c + Math.cos(a) * (rr - w), c + Math.sin(a) * (rr - w)]);
+    }
+    g.fillStyle = col; g.beginPath(); g.moveTo(...pts[0]);
+    for (const q of pts) g.lineTo(...q);
+    for (const q of inn.reverse()) g.lineTo(...q);
+    g.closePath(); g.fill();
+  };
+  g.imageSmoothingEnabled = false;
+  band(r, r * 0.42, 0, 1, '#ffe9a8');          // ふち(うすい黄色)
+  band(r * 0.97, r * 0.3, 0.06, 0.94, '#fff');  // しん(白)
+  band(r * 1.18, r * 0.1, 0.2, 0.8, '#fff6d5'); // 外の流線
+  band(r * 0.62, r * 0.08, 0.3, 0.9, '#fff6d5'); // 内の流線
+  band(r * 1.32, r * 0.06, 0.35, 0.7, '#ffe9a8');
+  // ふちのぼかしを消して、ドットのギザギザにする
+  const id = g.getImageData(0, 0, n, n), dd = id.data;
+  for (let i = 3; i < dd.length; i += 4) dd[i] = dd[i] > 110 ? 255 : 0;
+  g.putImageData(id, 0, 0);
+  // 相手の少し手前を中心に、ドットのまま拡大してかく
+  const cxp = x2 - Math.cos(dir) * R * SLASH_BACK, cyp = y2 - Math.sin(dir) * R * SLASH_BACK;
+  cx.save(); cx.imageSmoothingEnabled = false; cx.globalAlpha = Math.max(0, fade);
+  cx.drawImage(SLASH_C, cxp - n * px / 2, cyp - n * px / 2, n * px, n * px);
+  cx.restore();
 }
 const LANE_MARK = { 2: ['◀', '▶'], 3: ['◀', '▲', '▶'] };
 const FLAG_COL = { '-1': '#f2efe6', 0: '#3fa9f5', 1: '#e74c3c' };

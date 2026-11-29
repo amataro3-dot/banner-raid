@@ -27,7 +27,7 @@ button.mini{padding:7px 10px;font-size:13px}
 /* キャラ選び */
 .ugrid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:10px 0}
 .ucard{margin:0;padding:8px 4px;background:var(--card);color:var(--tx);border:2px solid var(--bd);display:flex;flex-direction:column;align-items:center;gap:2px;font-weight:400}
-.ucard img{width:100%;max-width:110px;aspect-ratio:176/100;image-rendering:pixelated}
+.ucard img{width:100%;max-width:110px;aspect-ratio:176/100;object-fit:contain;image-rendering:pixelated}
 .ucard .nm{font-weight:800;font-size:14px}
 .ucard .rl{font-size:11px;font-weight:700}
 .ucard .ds{font-size:10px;line-height:1.35;opacity:.8}
@@ -60,7 +60,7 @@ button.mini{padding:7px 10px;font-size:13px}
 .up.max{background:var(--gold);color:#2a1d0a;opacity:1}
 .lvb{font-size:11px;color:var(--ac)}
 .pb{position:relative;overflow:hidden;touch-action:none;-webkit-touch-callout:none;margin:0;padding:4px 0 3px;display:flex;flex-direction:column;align-items:center;background:var(--card);color:var(--tx);border:2px solid var(--bd);font-size:13px;font-variant-numeric:tabular-nums}
-.pb img{width:100%;max-width:92px;aspect-ratio:176/100;image-rendering:pixelated;pointer-events:none}
+.pb img{width:100%;max-width:92px;aspect-ratio:176/100;object-fit:contain;image-rendering:pixelated;pointer-events:none}
 .pb span{position:relative;z-index:1}
 .pb .cdv{position:absolute;left:0;right:0;bottom:0;height:0;background:rgba(0,0,0,.45);pointer-events:none}
 .pb.r-atk{border-bottom:4px solid var(--atk)}.pb.r-tank{border-bottom:4px solid var(--tank)}.pb.r-heal{border-bottom:4px solid var(--heal)}.pb.r-sup{border-bottom:4px solid var(--sup)}
