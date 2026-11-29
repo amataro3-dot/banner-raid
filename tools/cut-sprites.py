@@ -1,7 +1,9 @@
 """Gemini の絵(横に何体か並んだもの)を切り分ける: python3 cut3.py 元の絵 ドットの大きさ(px) 出す名前1 [出す名前2 ...]"""
 import sys, numpy as np
 from PIL import Image
-src, bs, names = sys.argv[1], float(sys.argv[2]), sys.argv[3:]
+KEEP_WHITE = '--keep-white' in sys.argv   # 白い服のキャラ: 線にかこまれた白は消さない
+args = [a for a in sys.argv[1:] if a != '--keep-white']
+src, bs, names = args[0], float(args[1]), args[2:]
 a = np.array(Image.open(src).convert('RGB')).astype(int)
 g = a.sum(2).astype(float)
 def grid(axis):
@@ -36,7 +38,7 @@ for y0 in range(nh):
             y, x = st.pop()
             if 0 <= y < nh and 0 <= x < nw and not seen[y, x] and small[y, x].min() > 246:
                 seen[y, x] = True; comp.append((y, x)); st += [(y+1, x), (y-1, x), (y, x+1), (y, x-1)]
-        if len(comp) >= 4:
+        if len(comp) >= 4 and not KEEP_WHITE:
             for y, x in comp: bg[y, x] = True
 # 横に並んだキャラを、何もない列で分ける
 cols = (~bg).any(0); parts = []; x = 0
