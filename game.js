@@ -808,7 +808,7 @@ function bar(x, y, p, col, w) {
    文字は3つの言語で同じ。勝ちの名前: ひとりは YOU、オンラインは自分の名前(チーム戦はチームの名前)、観戦は勝った側の名前 */
 const OVER_SHOW = 2.5;
 function overWhy() {
-  return B.forfeit ? T('相手がいなくなった') : B.castle[1 - MS] <= 0 ? T('相手の城を落とした！') : B.castle[MS] <= 0 ? T('城を落とされた…') : T('時間切れ。城のHPでくらべた');
+  return B.forfeit ? (ME >= 0 && B.pl[ME].out ? T('接続が切れていた') : T('相手がいなくなった')) : B.castle[1 - MS] <= 0 ? T('相手の城を落とした！') : B.castle[MS] <= 0 ? T('城を落とされた…') : T('時間切れ。城のHPでくらべた');
 }
 function showOver() {
   const el = $('over'); if (!el) return end();

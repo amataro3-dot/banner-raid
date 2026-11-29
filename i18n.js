@@ -211,6 +211,13 @@ const I18N = {
   '本当にもどす？': ['Really go back?', '정말 돌아갈래요?'],
   '画面にずれが出ました': ['The screens went out of sync', '화면이 어긋났어요'],
   'つづける': ['Continue', '계속'],
+  // --- v=25(接続が切れたら60秒待つ・入り直し) ---
+  '(切断中)': ['(offline)', '(연결 끊김)'],
+  '(不戦勝)': [' (by forfeit)', ' (부전승)'],
+  '{name} の接続が切れました。待っています(あと {n}秒)': ['{name} lost connection. Waiting… ({n}s)', '{name}의 연결이 끊겼어요. 기다리는 중… ({n}초)'],
+  '接続が切れていた': ['You were offline too long', '연결이 끊겨 있었어요'],
+  '追いついています…': ['Catching up…', '따라잡는 중…'],
+  '接続が切れていたので、この試合は観戦になりました': ['You were offline too long, so you are watching this match', '연결이 끊겨 있어서 이 경기는 관전이 되었어요'],
   'フロア式': ['Floors', '플로어'],
   'トーナメント': ['Tournament', '토너먼트'],
   'A〜Dのフロアに2人ずつ座ると、そろったフロアがいっせいに始まる(座らない人は観戦)': ['Sit two to a floor (A–D). Every full floor starts at once (others spectate)', 'A~D 플로어에 2명씩 앉으면, 꽉 찬 플로어가 한꺼번에 시작 (앉지 않은 사람은 관전)'],
