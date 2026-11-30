@@ -56,10 +56,10 @@ function newBattle(seed, opt) {
     flags: LANE_SET[lanes].map(L => ({ own: -1, prog: 0, perk: L.perk })),   // prog: +1 で side 0、-1 で side 1 のもの
     cpu: !on, online: !!on,
     units: [], fx: [], over: null, kills: [0, 0],
-    ai: { next: null, think: 0, easy: cpuLevel === 'easy' },
+    ai: { next: null, think: 0, easy: cpuLevel === 'easy', mode: cpuLevel },
     speed: 1, paused: false,
   };
-  if (!on) pl[1].deck = cpuDeck(B.rng);
+  if (!on) pl[1].deck = cpuLevel === 'oni' ? cpuDeckOni(B.rng) : cpuDeck(B.rng);
 }
 const sideOf = p => B.pl[p].side;
 const lvOf = (p, k) => B.pl[p].lv[k] || 1;
@@ -313,6 +313,7 @@ function cpuPick() {
 const cpuCheap = () => B.pl[1].deck.filter(k => UNITS[k].role === 'atk' || UNITS[k].role === 'tank').sort((a, b) => UNITS[a].cost - UNITS[b].cost)[0];
 function cpuThink(dt) {
   if (B.ai.easy) return cpuThinkEasy(dt);
+  if (AI_SMART[B.ai.mode]) return cpuThinkSmart(dt, AI_SMART[B.ai.mode]);
   const A = B.ai;
   A.think -= dt; if (A.think > 0) return;
   if (B.t < CPU_WAIT) return;
@@ -347,6 +348,127 @@ function cpuThinkEasy(dt) {
   if (B.gauge[1] >= STRIKE.charge) for (let l = 0; l < B.lanes; l++) if (B.units.some(u => u.side === 0 && u.lane === l && fromHome(1, u.p, l) <= 10)) { strike(1, l); break; }
   const ks = B.pl[1].deck.filter(k => canSpawn(1, k) && !((UNITS[k].stats[0].coin || UNITS[k].stats[0].repair) && B.units.some(u => u.side === 1 && u.k === k)));
   if (ks.length && B.rng() < 0.7) spawn(1, ks[Math.floor(B.rng() * ks.length)], Math.floor(B.rng() * B.lanes));
+}
+/* むずかしい・たつや の CPU(かしこい頭。v=26)。o は AI_SMART の設定
+   - 城の一撃: 届く範囲の敵の HP が多いとき・城がたたかれているときに、いちばん効く道へ
+   - 守る: 城に近づいた敵の強さより、その道の味方が弱ければ、その道に出す(壁がいなければタンク、いればアタッカー)
+   - 攻める: 1本の道(押す道)を決めて、壁 → うしろにアタッカー・回復 の順に重ねる
+   - レベル上げ: 決めた順番で、コインがあまったら(たつやは最初にナイトを Lv3 = パラディン) */
+const AI_SMART = {
+  hard: { think: 0.4, reserve: 140, upFrom: 12, opening: false, push: false, strikeHp: 650, merchant: false },
+  oni:  { think: 0.2, reserve: 60,  upFrom: 0,  opening: true,  push: true,  strikeHp: 500, merchant: true },
+};
+const LV_VAL = [1, 1.7, 2.6];
+const isPassive = d => !!(d.coin || d.repair);
+const uVal = u => (u.wall ? u.hp / 12 : u.d.cost * LV_VAL[u.lv - 1] * (0.35 + 0.65 * u.hp / u.max));
+function laneInfo(l) {
+  const I = { foe: 0, foeNear: 0, mine: 0, front: 999, myFront: -1, myTank: false, myFight: 0, foeN: 0 };
+  for (const u of B.units) {
+    if (u.lane !== l || u.hp <= 0) continue;
+    const h = fromHome(1, u.p, l);
+    if (u.side === 0) {
+      if (isPassive(u.d) || u.wall) continue;
+      const v = uVal(u); I.foe += v; I.foeN++;
+      if (h <= 45) I.foeNear += v * (1 + (45 - h) / 30);
+      I.front = Math.min(I.front, h);
+    } else {
+      if (isPassive(u.d)) continue;
+      I.mine += uVal(u);
+      if (!u.wall) { I.myFight++; I.myFront = Math.max(I.myFront, h); if (UNITS[u.k] && UNITS[u.k].role === 'tank') I.myTank = true; }
+    }
+  }
+  return I;
+}
+/* CPU の4体(たつや): 強い組み合わせから(CPU_DECKS)。相手の4体は見ない */
+function cpuDeckOni(rng) { return CPU_DECKS[Math.floor(rng() * CPU_DECKS.length)].slice(); }
+function cpuThinkSmart(dt, o) {
+  const A = B.ai, P = B.pl[1], deck = P.deck;
+  A.think -= dt; if (A.think > 0) return;
+  A.think = o.think;
+  const L = Array.from({ length: B.lanes }, (_, l) => laneInfo(l));
+  // 城の一撃
+  if (B.gauge[1] >= STRIKE.charge) {
+    let best = -1, bv = 0;
+    for (let l = 0; l < B.lanes; l++) {
+      let hp = 0, n = 0, atCastle = false;
+      for (const u of B.units) if (u.side === 0 && u.lane === l && u.hp > 0 && !u.wall && fromHome(1, u.p, l) <= STRIKE.reach) { hp += Math.min(u.hp, STRIKE.dmg); n++; if (fromHome(1, u.p, l) <= 8) atCastle = true; }
+      const v = hp + (atCastle ? 300 : 0);
+      if ((hp >= o.strikeHp || n >= 3 || atCastle && hp >= 250) && v > bv) { bv = v; best = l; }
+    }
+    if (best >= 0) strike(1, best);
+  }
+  const fight = deck.filter(k => !isPassive(UNITS[k].stats[0]));
+  const tanks = fight.filter(k => UNITS[k].role === 'tank');
+  const dps = fight.filter(k => UNITS[k].role === 'atk');
+  const ok = k => canSpawn(1, k);
+  const cheapest = ks => ks.filter(ok).sort((a, b) => defOf(1, a).cost - defOf(1, b).cost)[0];
+  const strongest = ks => ks.filter(ok).sort((a, b) => defOf(1, b).cost * LV_VAL[lvOf(1, b) - 1] - defOf(1, a).cost * LV_VAL[lvOf(1, a) - 1])[0];
+  const support = (I) => {   // うしろにつける: 回復(前が傷ついていれば)・バード(前に2体以上)
+    if (!I.myFight) return null;
+    const h = fight.filter(k => UNITS[k].role === 'heal' && ok(k) && !B.units.some(u => u.side === 1 && u.k === k && u.lane === A.pushLane && u.hp > 0 && B.units.filter(w => w.side === 1 && w.k === k).length >= 2));
+    if (h.length && I.myFight >= 1) return h[0];
+    const b = fight.filter(k => UNITS[k].role === 'sup' && ok(k));
+    if (b.length && I.myFight >= 2) return b[0];
+    return null;
+  };
+  // 1) 守る: 城に近い敵が、その道の味方より強い
+  let dl = -1, dv = 0;
+  for (let l = 0; l < B.lanes; l++) { const I = L[l]; const need = I.foeNear * 1.15 - I.mine; if (I.front < 55 && need > dv) { dv = need; dl = l; } }
+  if (dl >= 0) {
+    const I = L[dl];
+    let k = null;
+    if (!I.myTank && I.front < 40) k = strongest(tanks) || null;
+    if (!k) k = I.foeN >= 3 ? (fight.filter(x => ok(x) && (UNITS[x].stats[lvOf(1, x) - 1].splash || UNITS[x].stats[lvOf(1, x) - 1].pierce))[0] || strongest(dps)) : strongest(dps);
+    if (!k && I.myFight) k = support(I);
+    if (!k) k = cheapest(fight);
+    if (k) { spawn(1, k, dl); return; }
+    if (dv > 150) return;   // コインをためて守る
+  }
+  // 2) 最初の作戦(たつや): ナイトがいれば、最初にパラディンまで上げる
+  if (o.opening && deck.includes('knight') && lvOf(1, 'knight') < LV_MAX && B.t < 40) {
+    if (levelUp(1, 'knight')) return;
+    if (P.coin < upCost(1, 'knight') + 10 && !L.some(I => I.foe > 0 && I.front < 60)) return;
+  }
+  // 3) マーチャント・エンジニア(安全なときだけ)
+  for (const k of deck) {
+    const d = defOf(1, k); if (!isPassive(d) || !ok(k) || B.units.some(u => u.owner === 1 && u.k === k)) continue;
+    if (d.repair && B.castle[1] < B.castleMax[1] * 0.9 || d.coin && o.merchant && B.t < 200 || B.t > 15) {
+      const safe = L.reduce((m, I, l) => (I.mine - I.foe > L[m].mine - L[m].foe ? l : m), 0);
+      if (L.every(I => I.front > 45)) { spawn(1, k, safe); return; }
+    }
+  }
+  // 4) レベル上げ
+  if (B.t >= o.upFrom && P.coin >= o.reserve) {
+    const order = deck.slice().sort((a, b) => upPrio(b) - upPrio(a));
+    for (const k of order) if (lvOf(1, k) < LV_MAX && P.coin >= upCost(1, k) + o.reserve && upPrio(k) > 0) { if (levelUp(1, k)) return; }
+  }
+  // 5) 攻める: 押す道を決める(たつや)。むずかしいは、いちばん押されていない道 + 旗
+  let pl = 0, ps = -Infinity;
+  for (let l = 0; l < B.lanes; l++) {
+    const I = L[l], f = B.flags[l];
+    let sc = (I.mine - I.foe) * 0.8 + (f.own === 0 ? 120 : f.own === -1 ? 160 : 0) + (f.perk === 'coin' ? 60 : f.perk === 'power' ? 40 : 30) + (o.push && l === A.pushLane ? 150 : 0) + B.rng() * (o.push ? 40 : 200);
+    if (sc > ps) { ps = sc; pl = l; }
+  }
+  A.pushLane = pl;
+  const I = L[pl];
+  // 押す波: 壁がいなければタンク。タンクがいればアタッカー・回復
+  let k = null;
+  if (!I.myTank && tanks.length) { k = strongest(tanks); if (!k && o.push && tanks.some(t => !(P.cd[t] > 1.5))) return; }   // タンク待ち
+  if (!k) k = support(I);
+  if (!k) k = strongest(dps);
+  if (!k) k = strongest(fight);
+  if (k) spawn(1, k, pl);
+}
+/* レベルを上げる順(大きいほど先) */
+function upPrio(k) {
+  const lv = lvOf(1, k), u = UNITS[k], evo = u.stats[2].name !== u.stats[0].name;
+  if (k === 'merchant') return lv === 1 ? 50 : 20;
+  if (k === 'engineer') return 5;
+  let p = { tank: 60, atk: 55, heal: 45, sup: 25 }[u.role];
+  if (k === 'knight') p += 30;
+  if (evo && lv === 2) p += 15;
+  if (k === 'sword' || k === 'lancer') p += 5;
+  return p - (lv - 1) * 10;
 }
 /* CPU が出す道: 押されている道を守る。ほかは、相手が強い道(+ランダム) */
 function cpuLane(defend) {
@@ -408,7 +530,7 @@ function draft(online) {
       <span class="ev">${evo ? `<img src="${imgSrc(z.img)}" alt="">${T('Lv3で{name}に進化', { name: T(z.name) })}` : `Lv3: ${T(z.desc)}`}</span>
     </button>`;
   }).join('');
-  const lv = ['easy', 'normal', 'hard'].map(l => `<button class="sub mini ${l === cpuLevel ? 'on' : ''}" data-lv="${l}">${T({ easy: 'かんたん', normal: 'ふつう', hard: 'むずかしい' }[l])}</button>`).join('');
+  const lv = ['easy', 'normal', 'hard', 'oni'].map(l => `<button class="sub mini ${l === cpuLevel ? 'on' : ''}" data-lv="${l}">${T({ easy: 'かんたん', normal: 'ふつう', hard: 'むずかしい', oni: 'たつや' }[l])}</button>`).join('');
   const ln = [1, 2, 3].map(n => `<button class="sub mini ${n === laneCount ? 'on' : ''}" data-ln="${n}">${T('{n}本', { n })}</button>`).join('');
   app.innerHTML = `
   <h1>${T('キャラを4体選ぶ')}</h1>

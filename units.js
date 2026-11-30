@@ -105,7 +105,11 @@ const ENEMIES = {
 const ENEMY_LV = [1, 1.3, 1.6];
 const ENEMY_UP = [1, 2];        // CPU が強化する値段 = 値段 × これ
 
-/* CPU の強さ(コインのたまる速さの倍率)。v=15: ふつう・むずかしいは同じ頭(cpuThink)、かんたんは、やさしい頭(cpuThinkEasy)。
+/* CPU の強さ(コインのたまる速さの倍率)。かんたん = やさしい頭(cpuThinkEasy)、ふつう = cpuThink、
+   むずかしい・たつや(英語・韓国語は Oni)= かしこい頭(cpuThinkSmart。v=26〜。設定は game.js の AI_SMART)。
+   むずかしい・たつや はコインの速さは同じ(×1.0)で、頭だけがちがう。
    CPU は最初の CPU_WAIT 秒は出撃しない(v=15 から 0 = 最初から出す) */
 const CPU_WAIT = 0;
-const CPU_LEVELS = { easy: 0.6, normal: 0.75, hard: 1.0 };
+const CPU_LEVELS = { easy: 0.6, normal: 0.75, hard: 1.0, oni: 1.0 };
+/* たつや の4体: 自動対戦で強かった組み合わせから、毎回ランダムに1つ(相手の4体は見ない。v=26) */
+const CPU_DECKS = [['golem', 'cleric', 'bard', 'merchant'], ['mage', 'knight', 'golem', 'merchant'], ['mage', 'golem', 'cleric', 'merchant'], ['sword', 'lancer', 'cleric', 'bard'], ['mage', 'knight', 'cleric', 'merchant'], ['mage', 'knight', 'merchant', 'engineer'], ['sword', 'mage', 'cleric', 'bard'], ['sword', 'archer', 'lancer', 'bard'], ['sword', 'archer', 'golem', 'merchant'], ['lancer', 'knight', 'bard', 'merchant']];
