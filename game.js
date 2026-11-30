@@ -536,8 +536,8 @@ function draft(online) {
   <h1>${T('キャラを4体選ぶ')}</h1>
   <div class="dim">${T('選んだ4体だけを、試合で出撃できます({n}/4)', { n: picks.length })}</div>
   <div class="ugrid">${cards}</div>
-  ${online ? `<div class="dim small">${online.note || ''}</div>` : `<div class="seg"><span class="dim small">${T('CPUの強さ')}</span> ${lv}</div>
-  <div class="seg"><span class="dim small">${T('道の数')}</span> ${ln}</div>`}
+  ${online ? `<div class="dim small">${online.note || ''}</div>` : `<div class="seg"><span class="dim small lb">${T('CPUの強さ')}</span>${lv}</div>
+  <div class="seg"><span class="dim small lb">${T('道の数')}</span>${ln}</div>`}
   <button id="go" class="wide" ${picks.length === 4 ? '' : 'disabled'}>${online ? T('これで決定') : T('出陣！')}</button>
   <button id="back" class="sub">${online ? T('部屋を出る') : T('もどる')}</button>`;
   app.querySelectorAll('.ucard').forEach(b => b.onclick = () => {

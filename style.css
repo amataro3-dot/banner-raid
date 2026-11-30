@@ -22,6 +22,8 @@ button:disabled{opacity:.4}
 button.wide{display:block;width:100%;margin:8px 0}
 button.mini{padding:7px 10px;font-size:13px}
 .seg{margin:8px 0}
+.seg .lb{display:block;margin-bottom:2px}   /* 「CPUの強さ」「道の数」は上の行に。ボタンは横1列(v=26) */
+.seg button.mini{padding:7px 9px;margin:3px}
 .seg button.on{background:var(--ac);color:#fff;border-color:var(--ac)}
 
 /* キャラ選び */
