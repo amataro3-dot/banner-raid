@@ -10,7 +10,7 @@ function load(dir) {
   vm.createContext(ctx);
   for (const f of ['units.js', 'game.js']) vm.runInContext(fs.readFileSync(dir + '/' + f, 'utf8'), ctx, { filename: f });
   if (process.env.EXTRA) vm.runInContext(fs.readFileSync(process.env.EXTRA, 'utf8'), ctx, { filename: 'extra.js' });
-  vm.runInContext(`globalThis.__api = { get B(){return B}, newBattle, sim, spawn, levelUp, strike, canSpawn, fromHome, upCost, lvOf, setPicks(p){picks=p}, setCpu(l){cpuLevel=l}, setLanes(n){laneCount=n}, UNITS, UNIT_KEYS, STRIKE, LANE, CASTLE_HP, FLAG }`, ctx);
+  vm.runInContext(`globalThis.__api = { get B(){return B}, newBattle, sim, spawn, levelUp, strike, canSpawn, fromHome, upCost, lvOf, setPicks(p){picks=p}, setCpu(l){cpuLevel=l}, setLanes(n){laneCount=n}, setSpell(k){spell=k}, cast, canCast, SPELLS, SPELL_KEYS, UNITS, UNIT_KEYS, STRIKE, LANE, CASTLE_HP, FLAG }`, ctx);
   return ctx.__api;
 }
 module.exports = { load };

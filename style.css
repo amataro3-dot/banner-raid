@@ -53,7 +53,7 @@ button.mini{padding:7px 10px;font-size:13px}
 #toasts{position:absolute;top:28%;left:0;right:0;display:flex;flex-direction:column;align-items:center;gap:4px;pointer-events:none;line-height:1.3}
 .toast{background:rgba(30,20,10,.82);color:#fff;font-size:13px;font-weight:700;padding:4px 10px;border-radius:12px}
 .row{display:flex;justify-content:center;align-items:center;flex-wrap:wrap}
-.pal{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:6px 0}
+.pal{display:grid;grid-template-columns:repeat(4,1fr) .8fr;gap:6px;margin:6px 0}   /* 4体 + 呪文(v=27) */
 .slot{position:relative;min-width:0}
 .slot .pb{width:100%}
 .up{position:absolute;top:-6px;right:-4px;z-index:2;margin:0;padding:2px 5px;min-width:30px;border-radius:9px;background:#2e7d32;color:#fff;font-size:12px;line-height:1.1;display:flex;flex-direction:column;align-items:center;box-shadow:0 1px 3px rgba(0,0,0,.35)}
@@ -130,3 +130,19 @@ hr{border:0;border-top:1px solid var(--bd);margin:10px 0}
 .gm .vs{font-size:11px;opacity:.6;font-weight:800;margin:0 4px}
 .champ{font-size:24px;font-weight:900;color:var(--gold);margin:8px 0}
 .seg button.on:disabled{opacity:1}
+
+/* 呪文(v=27) */
+.sph{font-size:17px;margin:14px 0 0}
+.sgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:8px 0 10px}
+.scard{margin:0;padding:8px 4px;background:var(--card);color:var(--tx);border:2px solid var(--bd);display:flex;flex-direction:column;align-items:center;gap:2px;font-weight:400}
+.scard .ic{font-size:28px;line-height:1.2}
+.scard .nm{font-weight:800;font-size:14px}
+.scard .rl{font-size:11px;font-weight:700}
+.scard .ds{font-size:10px;line-height:1.35;opacity:.8}
+.scard.on{background:color-mix(in srgb,var(--gold) 22%,var(--card));border-color:var(--gold);box-shadow:0 0 0 2px var(--gold)}
+.pb.sp{justify-content:center;height:100%;border-bottom:4px solid #6a4fb3}
+.pb.sp .sic{font-size:26px;line-height:1.25;pointer-events:none}
+.pb.sp .wnd{position:absolute;left:0;bottom:0;height:4px;width:0;background:#7be07b;pointer-events:none}
+.pb.sp.poor .sic{opacity:.45}
+.ghost.gsp{width:auto;font-size:52px;line-height:1}
+.tm .spi{font-size:20px;margin-left:2px;vertical-align:middle;font-weight:400}

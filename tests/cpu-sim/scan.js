@@ -3,7 +3,7 @@ const { load } = require('./h.js'), { mkBots } = require('./bots.js');
 const [dir, mode, lanes = '2', NP = '12', from = '0', to = '210'] = process.argv.slice(2);
 const A = load(dir), bots = mkBots(A);
 const keys = A.UNIT_KEYS, combos = [];
-for (let a = 0; a < 10; a++) for (let b = a + 1; b < 10; b++) for (let c = b + 1; c < 10; c++) for (let d = c + 1; d < 10; d++) combos.push([keys[a], keys[b], keys[c], keys[d]]);
+const K = keys.length; for (let a = 0; a < K; a++) for (let b = a + 1; b < K; b++) for (let c = b + 1; c < K; c++) for (let d = c + 1; d < K; d++) combos.push([keys[a], keys[b], keys[c], keys[d]]);
 let r = 12345; const rnd = () => (r = (r * 1103515245 + 12345) % 2147483648) / 2147483648;
 const pdecks = Array.from({ length: +NP }, () => combos[Math.floor(rnd() * combos.length)]);
 const out = [];

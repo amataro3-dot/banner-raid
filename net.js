@@ -5,9 +5,9 @@
    meta      { state: 'lobby' | 'play', mode: 'floor' | 'tour' | 'team', lanes, round, champ }
    players/{uid}  { name, joined, seat: 'A'〜'D' + '0'/'1'(フロア式の席), team: 0 / 1(チーム戦) }   … 回線が切れたら消える
    games/{gid}    { round, seed, lanes, s0: "uid,uid", s1: "uid,uid", label, tr(トーナメントの何回戦), result: 'w0' | 'w1' | 'd' }
-   picks/{gid}/{uid}   "sword,archer,knight,cleric"
+   picks/{gid}/{uid}   "sword,archer,knight,cleric|bolt"(| のあとは呪文。v=27)
    tour/{tr}           "uid,uid,uid,,..."(2人ずつ組。'' は不戦勝)
-   cmds/{gid}/{push}   操作 { p: プレイヤー番号, t: コマ, a: 's'出撃 / 'u'強化 / 'x'城の一撃, k, l, n }
+   cmds/{gid}/{push}   操作 { p: プレイヤー番号, t: コマ, a: 's'出撃 / 'u'強化 / 'x'城の一撃 / 'm'呪文(v=27), k, l, n }
    fr/{gid}/{p}        フロンティア
    hash/{gid}/{p}/{コマ}
 
@@ -347,7 +347,7 @@ function netPickScreen(gid) {
   netScreen = 'pick:' + gid;
   const g = NET.games[gid], sides = gameSides(g), mySide = sides[0].includes(NET.uid) ? 0 : 1;
   const foes = sides[1 - mySide].map(pname).join('・');
-  draft({ note: T('{label} ・ 相手: {foes} ・ 道は{n}本', { label: netLabel(g), foes, n: g.lanes }), done: p => NET.ref.child('picks/' + gid + '/' + NET.uid).set(p.join(',')) });
+  draft({ note: T('{label} ・ 相手: {foes} ・ 道は{n}本', { label: netLabel(g), foes, n: g.lanes }), done: (p, sp) => NET.ref.child('picks/' + gid + '/' + NET.uid).set(p.join(',') + '|' + sp) });
 }
 
 /* ---------- 試合の一覧(観戦・待つ人) ---------- */
@@ -388,7 +388,8 @@ function netStart(gid, watch) {
     frReady: false, cmdReady: false, myFr0: -1, mine: new Set(), seen: new Set(), dropKnown: {}, outF: {}, dropSent: {}, rewatch: false, wroteResult: null });
   slots.forEach((s, i) => { NET.fr[i] = DELAY - 1; });
   netScreen = me < 0 ? 'watch' : 'play';
-  const players = slots.map(s => ({ side: s.side, deck: String(NET.picks[gid][s.id]).split(',').filter(k => UNITS[k]).slice(0, 4) }));
+  // picks は「4体,…|呪文」(v=27)
+  const players = slots.map(s => { const [dk, sp] = String(NET.picks[gid][s.id]).split('|'); return { side: s.side, deck: dk.split(',').filter(k => UNITS[k]).slice(0, 4), spell: SPELLS[sp] ? sp : null }; });
   play({ me, view: me < 0 ? 0 : slots[me].side, seed: g.seed, lanes: g.lanes || 2, players, specNote: netLabel(g) });
   const cref = NET.ref.child('cmds/' + gid);
   cref.on('child_added', s => netGotCmd(s.val(), s.key));
@@ -447,6 +448,7 @@ function netApply(tick) {
     if (c.a === 's') spawn(c.p, c.k, c.l);
     else if (c.a === 'u') { levelUp(c.p, c.k); if (c.p === NET.me) delete NET.pend['u' + c.k]; }
     else if (c.a === 'x') strike(sideOf(c.p), c.l);
+    else if (c.a === 'm') cast(c.p, c.l);
     else if (c.a === 'g') netOut(c.l);
   }
   delete NET.cmds[tick];
@@ -531,7 +533,7 @@ function netGameOver() {
   NET.ref.child('games/' + NET.gid + '/result').set(B.over === 'win' ? 'w0' : B.over === 'lose' ? 'w1' : 'd');
 }
 /* ずれていないかの確かめ */
-const netSig = () => [B.castle.map(Math.round).join('/'), B.units.length, B.pl.map(P => Math.floor(P.coin)).join('/'), B.uid].join(',');
+const netSig = () => [B.castle.map(Math.round).join('/'), B.units.length, B.pl.map(P => Math.floor(P.coin)).join('/'), B.uid, B.wind.map(w => Math.round(w * 30)).join('/'), B.units.filter(u => u.iceT > 0).length].join(',');   // 追い風・氷も(v=27)
 function netHash() {
   const h = netSig(); NET.hashes[B.tick] = h;
   if (NET.me >= 0) NET.ref.child('hash/' + NET.gid + '/' + NET.me + '/' + B.tick).set(h);

@@ -18,6 +18,21 @@ function img(key) {
   return IMG[key];
 }
 const imgSrc = key => img(key).src;
+/* 仮の絵(v=27。新しい絵ができるまで): 丸に文字。IMG_DATA に入れて、ほかの絵と同じように使う。絵ができたら、ここから消す */
+const TEMP_IMG = { shinobi: ['忍', '#4b3f6b'], titan: ['巨', '#7a5532'] };
+(function () {
+  try {
+    for (const k in TEMP_IMG) for (const n of ['', '2', '3']) {
+      const c = document.createElement('canvas'); c.width = 176; c.height = 100;
+      const g = c.getContext('2d'), [ch, col] = TEMP_IMG[k];
+      g.fillStyle = col; g.beginPath(); g.arc(88, 50, 44, 0, 7); g.fill();
+      g.lineWidth = 4; g.strokeStyle = '#2a1d0a'; g.stroke();
+      g.fillStyle = '#fff'; g.font = 'bold 44px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(ch, 88, 53);
+      if (n) { g.font = 'bold 20px sans-serif'; g.fillStyle = '#ffd166'; g.fillText('Lv' + n, 146, 16); }
+      (window.IMG_DATA = window.IMG_DATA || {})[k + n] = c.toDataURL();
+    }
+  } catch (e) { }
+})();
 UNIT_KEYS.forEach(k => UNITS[k].stats.forEach(st => img(st.img)));   // CPU軍(ゴブリンたち)の絵は v=10 から使っていない(しまってある)
 
 /* ---------- 計算のきまり ---------- */
@@ -36,6 +51,7 @@ const clampP = (p, l) => Math.max(cutOf(l), Math.min(LANE - cutOf(l), p));
 /* ---------- 対戦の状態 ---------- */
 let B = null;
 let picks = (LS.get('br-picks') || '').split(',').filter(k => UNITS[k]).slice(0, 4);
+let spell = SPELLS[LS.get('br-spell')] ? LS.get('br-spell') : 'bolt';   // 呪文(v=27)
 let cpuLevel = CPU_LEVELS[LS.get('br-cpu')] ? LS.get('br-cpu') : 'normal';
 let laneCount = [1, 2, 3].includes(+LS.get('br-lanes')) ? +LS.get('br-lanes') : 2;   // 道の数(基本は2本。1本・3本も選べる)
 
@@ -45,13 +61,14 @@ let laneCount = [1, 2, 3].includes(+LS.get('br-lanes')) ? +LS.get('br-lanes') : 
    ひとりで練習: pl[0] = 自分(side 0)、pl[1] = CPU(side 1)。 */
 function newBattle(seed, opt) {
   const on = opt && opt.online, lanes = on ? on.lanes : laneCount;
-  const mk = (side, deck, coin, rate, kind) => ({ side, deck: deck.slice(), coin, rate, kind: kind || 'u', cd: {}, lv: {}, spent: 0 });
-  const pl = on ? on.players.map(p => mk(p.side, p.deck, START_COIN, 1))
-    : [mk(0, picks, START_COIN, 1), mk(1, [], START_COIN, CPU_LEVELS[cpuLevel])];   // kind 'e' にすると CPU軍(ゴブリンたち)で戦う
+  const mk = (side, deck, coin, rate, kind, sp) => ({ side, deck: deck.slice(), coin, rate, kind: kind || 'u', cd: {}, lv: {}, spent: 0, spell: SPELLS[sp] ? sp : null });
+  const pl = on ? on.players.map(p => mk(p.side, p.deck, START_COIN, 1, 'u', p.spell))
+    : [mk(0, picks, START_COIN, 1, 'u', spell), mk(1, [], START_COIN, CPU_LEVELS[cpuLevel])];   // kind 'e' にすると CPU軍(ゴブリンたち)で戦う
   const size = [0, 1].map(sd => Math.max(1, pl.filter(p => p.side === sd).length));
   B = {
     tick: 0, t: 0, rng: makeRng(seed || 1), uid: 1, lanes, pl,
     castleMax: size.map(n => CASTLE_HP * n), castle: size.map(n => CASTLE_HP * n), gauge: [0, 0],
+    wind: [0, 0],   // 追い風の残り秒数(陣営ごと)
     lay: LANE_SET[lanes],   // 道ごとの形と旗の特典
     flags: LANE_SET[lanes].map(L => ({ own: -1, prog: 0, perk: L.perk })),   // prog: +1 で side 0、-1 で side 1 のもの
     cpu: !on, online: !!on,
@@ -59,7 +76,7 @@ function newBattle(seed, opt) {
     ai: { next: null, think: 0, easy: cpuLevel === 'easy', mode: cpuLevel },
     speed: 1, paused: false,
   };
-  if (!on) pl[1].deck = cpuLevel === 'oni' ? cpuDeckOni(B.rng) : cpuDeck(B.rng);
+  if (!on) { pl[1].deck = cpuLevel === 'oni' ? cpuDeckOni(B.rng) : cpuDeck(B.rng); pl[1].spell = SPELL_KEYS[Math.floor(B.rng() * SPELL_KEYS.length)]; }
 }
 const sideOf = p => B.pl[p].side;
 const lvOf = (p, k) => B.pl[p].lv[k] || 1;
@@ -94,7 +111,28 @@ function spawn(p, k, lane) {
   P.coin -= d.cost; P.spent += d.cost;
   P.cd[k] = d.cd * (1 - B.units.reduce((m, w) => (w.owner === p && w.hp > 0 && w.d.cdCut ? Math.max(m, w.d.cdCut) : m), 0));   // マーチャント Lv3
   lane = Math.max(0, Math.min(B.lanes - 1, lane | 0));
-  B.units.push({ id: B.uid++, side, owner: p, k, d, lane, img: d.img, lv: lvOf(p, k), p: homeP(side, lane) + DIR[side] * 3, hp: d.hp, max: d.hp, atkT: 0.3, slowT: 0, x: B.rng() * 2 - 1, hitT: 0, act: 0 });
+  const n = d.squad || 1;   // シノビは何人かで出る(横にならべる)
+  for (let i = 0; i < n; i++) {
+    const x = n > 1 ? (i / (n - 1)) * 1.6 - 0.8 + (B.rng() - 0.5) * 0.2 : B.rng() * 2 - 1;
+    B.units.push({ id: B.uid++, side, owner: p, k, d, lane, img: d.img, lv: lvOf(p, k), p: homeP(side, lane) + DIR[side] * (3 - (i % 2) * 1.5), hp: d.hp, max: d.hp, atkT: 0.3, slowT: 0, x, hitT: 0, act: 0 });
+  }
+  return true;
+}
+
+/* 呪文(v=27): コインで使う。待ち時間なし。雷・氷は道を1本選ぶ */
+function canCast(p) {
+  const P = B.pl[p];
+  return !!(P && P.spell && !B.over && P.coin >= SPELLS[P.spell].cost);
+}
+function cast(p, lane) {
+  if (!canCast(p)) return false;
+  const P = B.pl[p], k = P.spell, S = SPELLS[k], side = P.side, o = 1 - side;
+  P.coin -= S.cost; P.spent += S.cost;
+  lane = Math.max(0, Math.min(B.lanes - 1, lane | 0));
+  if (k === 'bolt') { for (const u of B.units) if (u.side === o && u.hp > 0 && u.lane === lane) hurt(u, S.dmg, side); }
+  else if (k === 'ice') { for (const u of B.units) if (u.side === o && u.hp > 0 && u.lane === lane && !u.wall && !(u.iceT > 0) && !(u.iceG > 0)) u.iceT = S.time; }
+  else if (k === 'wind') B.wind[side] = Math.max(B.wind[side], S.time);
+  B.fx.push({ spell: k, side, l: S.lane ? lane : -1, t: k === 'wind' ? 0.8 : 0.6 });
   return true;
 }
 
@@ -118,7 +156,7 @@ function hurt(u, v, bySide) {
   u.hp -= v; u.hitT = 0.12;
   if (u.hp <= 0) {
     u.dead = true; B.kills[bySide]++;
-    const team = B.pl.filter(P => P.side === bySide), c = Math.round(u.d.cost * KILL_BONUS / Math.max(1, team.length));
+    const team = B.pl.filter(P => P.side === bySide), c = Math.round(u.d.cost / (u.d.squad || 1) * KILL_BONUS / Math.max(1, team.length));
     for (const P of team) P.coin = Math.min(COIN_MAX, P.coin + c);
     B.fx.push({ boom: true, p: u.p, x: u.x, l: u.lane, t: 0.4 });
   }
@@ -135,6 +173,7 @@ function sim() {
     for (const u of B.units) if (u.side === s && u.hp > 0) { fix += u.d.repair || 0; boost += u.d.gauge || 0; }
     if (fix && B.castle[s] > 0) B.castle[s] = Math.min(B.castleMax[s], B.castle[s] + fix * dt);
     B.gauge[s] = Math.min(STRIKE.charge, B.gauge[s] + dt * (1 + Math.min(1, boost)));
+    if (B.wind[s] > 0) B.wind[s] = Math.max(0, B.wind[s] - dt);
   }
   // コインは1人ずつ(旗のぶんは、その陣営のみんなに)
   B.pl.forEach((P, i) => {
@@ -155,6 +194,10 @@ function sim() {
     if (d.regen) u.hp = Math.min(u.max, u.hp + d.regen * dt);
     if (u.slowT > 0) u.slowT -= dt;
     if (u.hitT > 0) u.hitT -= dt;
+    // 氷: 固まっているあいだは何もしない。とけたら少しのあいだ、もう固まらない
+    if (u.iceG > 0) u.iceG -= dt;
+    if (u.iceT > 0) { u.iceT -= dt; if (u.iceT <= 0) u.iceG = SPELLS.ice.guard; continue; }
+    const wind = B.wind[s] > 0 ? SPELLS.wind : null, wMove = wind ? wind.move : 1;   // 追い風
     const slowF = u.slowT > 0 ? 1 - (u.slowP || 0.45) : 1;
 
     // 前にいる相手(前 = 自分の進む向き)。少しだけ重なっていても前とみなす
@@ -168,7 +211,7 @@ function sim() {
 
     let haste = 1, hasteMove = 1;
     for (const b of live) if (b.side === s && b !== u && b.d.haste && b.hp > 0 && b.lane === u.lane && Math.abs(b.p - u.p) <= b.d.range) { haste = Math.max(haste, b.d.haste); hasteMove = Math.max(hasteMove, b.d.hasteMove || 1); }
-    u.atkT -= dt * haste * (u.slowT > 0 ? 0.7 : 1);
+    u.atkT -= dt * haste * (wind ? wind.atk : 1) * (u.slowT > 0 ? 0.7 : 1);
 
     let stop = false;
     if (d.coin || d.repair) {
@@ -187,8 +230,8 @@ function sim() {
       }
       stop = true;   // 動きはここで決める(下の「進む」は使わない)
       const cover = live.some(a => a.side === s && a.lane === u.lane && a.hp > 0 && !a.wall && !a.d.coin && !a.d.repair && fromHome(s, a.p, u.lane) > me + 2);
-      if (me < goal - 0.5 && cover && nd > 3) u.p += dir * d.spd * slowF * dt;
-      else if (me > goal + 0.5) u.p -= dir * d.spd * slowF * dt;
+      if (me < goal - 0.5 && cover && nd > 3) u.p += dir * d.spd * slowF * wMove * dt;
+      else if (me > goal + 0.5) u.p -= dir * d.spd * slowF * wMove * dt;
       u.p = clampP(u.p, u.lane);
     } else if (d.heal) {
       stop = nd <= d.range || castleGap <= d.range;
@@ -233,6 +276,7 @@ function sim() {
           B.castle[o] = Math.max(0, B.castle[o] - dmg);
           B.fx.push({ line: d.range > 8 ? '#ffd166' : '#fff', p: u.p, x: u.x, p2: homeP(o, u.lane), x2: u.x * 0.3, l: u.lane, t: 0.15 });
         } else {
+          if (d.vsTank && tgt.max >= TANK_HP) dmg *= d.vsTank;   // シノビ: HP の多い敵に強い
           hurt(tgt, dmg, s); slowIt(tgt);
           if (tgt.d.reflect) hurt(u, dmg * tgt.d.reflect, o);
           if (d.splash) {
@@ -247,7 +291,7 @@ function sim() {
     if (u.act > 0) u.act -= dt;
     // 進む(相手の体を通りぬけない・城の前で止まる)
     if (!stop && nd > 2 && castleGap > 2) {
-      u.p += dir * d.spd * slowF * hasteMove * dt;
+      u.p += dir * d.spd * slowF * hasteMove * wMove * dt;
       u.p = clampP(u.p, u.lane);
     }
   }
@@ -282,7 +326,32 @@ function flagBlast(side, l) {
 }
 
 /* ---------- CPU(ひとりで練習) ---------- */
-/* CPU の4体: 10体からランダム。戦わないキャラ(マーチャント・エンジニア)は1体まで、戦うキャラを最低1体は入れる */
+/* CPU の呪文(v=27)。smart = かしこい頭(むずかしい・たつや)。使ったら true
+   雷: その道の敵(戦うキャラ)の HP が多いとき / 氷: 城に近い敵が多い道 / 追い風: 味方が多く、前に出ているとき */
+function cpuSpell(smart) {
+  const P = B.pl[1];
+  if (!canCast(1)) return false;
+  const k = P.spell, S = SPELLS[k];
+  if (k === 'wind') {
+    if (B.wind[1] > 0) return false;   // まだ効いている
+    let n = 0, front = 0;
+    for (const u of B.units) if (u.side === 1 && u.hp > 0 && !u.wall && !isPassive(u.d)) { n++; if (fromHome(1, u.p, u.lane) >= 40) front++; }
+    return n >= (smart ? 4 : 5) && front >= 2 ? cast(1, 0) : false;
+  }
+  let best = -1, bv = 0;
+  for (let l = 0; l < B.lanes; l++) {
+    let v = 0;
+    for (const u of B.units) {
+      if (u.side !== 0 || u.lane !== l || u.hp <= 0 || u.wall || isPassive(u.d)) continue;
+      if (k === 'bolt') v += Math.min(u.hp, S.dmg);
+      else if (!(u.iceT > 0) && !(u.iceG > 0)) v += uVal(u) * (fromHome(1, u.p, l) <= 25 || B.units.some(w => w.side === 1 && w.lane === l && !w.wall && !isPassive(w.d) && Math.abs(w.p - u.p) <= 10) ? 1 : 0.2);   // 味方とぶつかっている敵・城の前の敵
+    }
+    if (v > bv) { bv = v; best = l; }
+  }
+  const need = k === 'bolt' ? (smart ? 650 : 850) : (smart ? 380 : 500);
+  return best >= 0 && bv >= need ? cast(1, best) : false;
+}
+/* CPU の4体: 12体からランダム。戦わないキャラ(マーチャント・エンジニア)は1体まで、戦うキャラを最低1体は入れる */
 function cpuDeck(rng) {
   const keys = UNIT_KEYS.slice(), out = [];
   while (out.length < 4) {
@@ -326,6 +395,7 @@ function cpuThink(dt) {
       if (close.length >= 3 || closeHp >= 900 || B.castle[1] < CASTLE_HP * 0.35 && close.length) { strike(1, l); break; }
     }
   }
+  if (cpuSpell(false)) return;
   // 押されていたら、安いのを急いで出す
   const danger = B.units.some(u => u.side === 0 && fromHome(1, u.p, u.lane) <= 30);
   const cheap = cpuCheap();
@@ -346,6 +416,7 @@ function cpuThinkEasy(dt) {
   if (B.t < CPU_WAIT) return;
   A.think = 1.5;
   if (B.gauge[1] >= STRIKE.charge) for (let l = 0; l < B.lanes; l++) if (B.units.some(u => u.side === 0 && u.lane === l && fromHome(1, u.p, l) <= 10)) { strike(1, l); break; }
+  if (canCast(1) && B.rng() < 0.12) { cast(1, Math.floor(B.rng() * B.lanes)); return; }   // 呪文はたまに、でたらめな道に
   const ks = B.pl[1].deck.filter(k => canSpawn(1, k) && !((UNITS[k].stats[0].coin || UNITS[k].stats[0].repair) && B.units.some(u => u.side === 1 && u.k === k)));
   if (ks.length && B.rng() < 0.7) spawn(1, ks[Math.floor(B.rng() * ks.length)], Math.floor(B.rng() * B.lanes));
 }
@@ -360,7 +431,7 @@ const AI_SMART = {
 };
 const LV_VAL = [1, 1.7, 2.6];
 const isPassive = d => !!(d.coin || d.repair);
-const uVal = u => (u.wall ? u.hp / 12 : u.d.cost * LV_VAL[u.lv - 1] * (0.35 + 0.65 * u.hp / u.max));
+const uVal = u => (u.wall ? u.hp / 12 : u.d.cost / (u.d.squad || 1) * LV_VAL[u.lv - 1] * (0.35 + 0.65 * u.hp / u.max));
 function laneInfo(l) {
   const I = { foe: 0, foeNear: 0, mine: 0, front: 999, myFront: -1, myTank: false, myFight: 0, foeN: 0 };
   for (const u of B.units) {
@@ -397,6 +468,7 @@ function cpuThinkSmart(dt, o) {
     }
     if (best >= 0) strike(1, best);
   }
+  if (cpuSpell(true)) return;
   const fight = deck.filter(k => !isPassive(UNITS[k].stats[0]));
   const tanks = fight.filter(k => UNITS[k].role === 'tank');
   const dps = fight.filter(k => UNITS[k].role === 'atk');
@@ -492,11 +564,12 @@ function home() {
   ${langSwitchHtml()}
   <div class="card left">
     <div class="lbl">${T('遊び方')}</div>
-    <div>${T('① 10体のキャラから4体を選ぶ')}</div>
+    <div>${T('① 12体のキャラから4体と、呪文を1つ選ぶ')}</div>
     <div>${T('⬆ でキャラのレベルを上げられる(Lv3まで)。4体は Lv3 で進化する')}</div>
     <div>${T('② コインは時間でたまる。キャラのボタンを道までドラッグして出撃')}</div>
     <div>${T('③ キャラは相手の城へ進み、ぶつかった敵と戦う')}</div>
     <div>${T('④ ゲージがたまったら「城の一撃」。道を1本選んで、城のまわりの敵を一気に攻撃')}</div>
+    <div>${T('呪文はコインで何回でも使える(🌩️ 雷・❄️ 氷は道までドラッグ、🍃 追い風はタップ)')}</div>
     <div>${T('⑤ 道のまん中の旗のまわりに、相手より多くキャラがいると旗が取れる。旗ごとに特典がある(💰 コインが多くたまる・⚡ 取った瞬間、旗のまわりの敵に城の一撃・⚔ 味方の攻撃が上がる)')}</div>
     <div>${T('道が2本以上のときは、城が前にせり出した短い道がある')}</div>
     <div>${T('⑥ 相手の城のHPを先に0にしたほうが勝ち(5分たったら、城のHPが多いほうの勝ち)')}</div>
@@ -530,12 +603,18 @@ function draft(online) {
       <span class="ev">${evo ? `<img src="${imgSrc(z.img)}" alt="">${T('Lv3で{name}に進化', { name: T(z.name) })}` : `Lv3: ${T(z.desc)}`}</span>
     </button>`;
   }).join('');
+  const sps = SPELL_KEYS.map(k => { const S = SPELLS[k]; return `<button class="scard ${k === spell ? 'on' : ''}" data-sp="${k}">
+      <span class="ic">${S.icon}</span><span class="nm">${T(S.name)}</span><span class="rl">💰${S.cost}</span><span class="ds">${T(S.desc)}</span>
+    </button>`; }).join('');
   const lv = ['easy', 'normal', 'hard', 'oni'].map(l => `<button class="sub mini ${l === cpuLevel ? 'on' : ''}" data-lv="${l}">${T({ easy: 'かんたん', normal: 'ふつう', hard: 'むずかしい', oni: 'たつや' }[l])}</button>`).join('');
   const ln = [1, 2, 3].map(n => `<button class="sub mini ${n === laneCount ? 'on' : ''}" data-ln="${n}">${T('{n}本', { n })}</button>`).join('');
   app.innerHTML = `
   <h1>${T('キャラを4体選ぶ')}</h1>
   <div class="dim">${T('選んだ4体だけを、試合で出撃できます({n}/4)', { n: picks.length })}</div>
   <div class="ugrid">${cards}</div>
+  <h2 class="sph">${T('呪文を1つ選ぶ')}</h2>
+  <div class="dim small">${T('コインで何回でも使える')}</div>
+  <div class="sgrid">${sps}</div>
   ${online ? `<div class="dim small">${online.note || ''}</div>` : `<div class="seg"><span class="dim small lb">${T('CPUの強さ')}</span>${lv}</div>
   <div class="seg"><span class="dim small lb">${T('道の数')}</span>${ln}</div>`}
   <button id="go" class="wide" ${picks.length === 4 ? '' : 'disabled'}>${online ? T('これで決定') : T('出陣！')}</button>
@@ -547,9 +626,10 @@ function draft(online) {
     else return;
     const y = window.scrollY; draft(online); window.scrollTo(0, y);
   });
+  app.querySelectorAll('[data-sp]').forEach(b => b.onclick = () => { spell = b.dataset.sp; LS.set('br-spell', spell); const y = window.scrollY; draft(online); window.scrollTo(0, y); });
   app.querySelectorAll('[data-lv]').forEach(b => b.onclick = () => { cpuLevel = b.dataset.lv; LS.set('br-cpu', cpuLevel); const y = window.scrollY; draft(); window.scrollTo(0, y); });
   app.querySelectorAll('[data-ln]').forEach(b => b.onclick = () => { laneCount = +b.dataset.ln; LS.set('br-lanes', laneCount); const y = window.scrollY; draft(); window.scrollTo(0, y); });
-  $('go').onclick = () => { LS.set('br-picks', picks.join(',')); if (online) online.done(picks.slice()); else play(); };
+  $('go').onclick = () => { LS.set('br-picks', picks.join(',')); LS.set('br-spell', spell); if (online) online.done(picks.slice(), spell); else play(); };
   $('back').onclick = () => (online ? netLeave() : home());
 }
 
@@ -563,6 +643,7 @@ function act(a, k, lane) {
   if (a === 's') return spawn(0, k, lane);
   if (a === 'u') return levelUp(0, k);
   if (a === 'x') return strike(0, lane);
+  if (a === 'm') return cast(0, lane);
 }
 /* opt を渡すとオンライン対戦(newBattle の opt と同じ。opt.side が自分の陣営) */
 function play(opt) {
@@ -582,7 +663,7 @@ function play(opt) {
     <div class="coin">💰 <b id="hm">0</b></div>
   </div>
   ${spec ? `<div class="spec">${T('観戦中')}${opt && opt.specNote ? ' ・ ' + esc(opt.specNote) : ''}</div>` : ''}
-  <div class="pal" ${spec ? 'hidden' : ''}>${deck.map(k => `<div class="slot"><button class="pb r-${UNITS[k].role}" data-k="${k}"><img src="${imgSrc(UNITS[k].stats[0].img)}" alt=""><span><b class="lvb">Lv1</b> ${UNITS[k].cost}</span><i class="cdv"></i></button><button class="up" data-up="${k}">⬆<small></small></button></div>`).join('')}</div>
+  <div class="pal" ${spec ? 'hidden' : ''}>${deck.map(k => `<div class="slot"><button class="pb r-${UNITS[k].role}" data-k="${k}"><img src="${imgSrc(UNITS[k].stats[0].img)}" alt=""><span><b class="lvb">Lv1</b> ${UNITS[k].cost}</span><i class="cdv"></i></button><button class="up" data-up="${k}">⬆<small></small></button></div>`).join('')}${spec || !B.pl[ME].spell ? '' : `<div class="slot"><button class="pb sp" id="spb"><b class="sic">${SPELLS[B.pl[ME].spell].icon}</b><span>${SPELLS[B.pl[ME].spell].cost}</span><i class="wnd"></i></button></div>`}</div>
   <div class="row">
     <div class="strikes" ${spec ? 'hidden' : ''}>${Array.from({ length: B.lanes }, (_, l) => `<button class="strike" data-sl="${l}"><i></i><span>${B.lanes === 1 ? T('城の一撃') : T('城の一撃') + ' ' + LANE_MARK[B.lanes][l]}</span></button>`).join('')}</div>
     ${B.online ? '' : `<button id="spd" class="sub mini">▶︎×1</button>
@@ -592,7 +673,7 @@ function play(opt) {
   cv = $('cv'); cx = cv.getContext('2d');
   resize();
   // 出撃: ボタンを押さえたまま道までドラッグして離す(道が1本のときは、タップでも出せる)
-  app.querySelectorAll('.pb').forEach(b => {
+  app.querySelectorAll('.pb[data-k]').forEach(b => {
     b.onpointerdown = ev => {
       const k = b.dataset.k;
       if (B.over || drag) return;
@@ -610,6 +691,25 @@ function play(opt) {
     b.onpointercancel = ev => { if (drag && ev.pointerId === drag.id) dragEnd(ev, false); };
     b.oncontextmenu = ev => ev.preventDefault();
   });
+  // 呪文: 雷・氷はキャラと同じく道までドラッグ(道が1本ならタップでも)。追い風はタップ
+  if ($('spb')) {
+    const b = $('spb'), S = SPELLS[B.pl[ME].spell];
+    b.onpointerdown = ev => {
+      if (B.over || drag) return;
+      if (B.pl[ME].coin < S.cost) { toast(T('コインが足りない')); return; }
+      if (!S.lane) { act('m', null, 0); return; }
+      ev.preventDefault();
+      try { b.setPointerCapture(ev.pointerId); } catch (e) { }
+      const g = document.createElement('div');
+      g.textContent = S.icon; g.className = 'ghost gsp'; document.body.appendChild(g);
+      drag = { spell: true, k: null, id: ev.pointerId, g, lane: -1, x0: ev.clientX, y0: ev.clientY, moved: false };
+      dragMove(ev);
+    };
+    b.onpointermove = ev => { if (drag && ev.pointerId === drag.id) dragMove(ev); };
+    b.onpointerup = ev => { if (drag && ev.pointerId === drag.id) dragEnd(ev, true); };
+    b.onpointercancel = ev => { if (drag && ev.pointerId === drag.id) dragEnd(ev, false); };
+    b.oncontextmenu = ev => ev.preventDefault();
+  }
   app.querySelectorAll('.up').forEach(b => b.onclick = () => {
     const k = b.dataset.up, before = UNITS[k].stats[lvOf(ME, k) - 1];
     if (lvOf(ME, k) >= LV_MAX) return;
@@ -646,8 +746,13 @@ function dragEnd(ev, drop) {
   const d = drag; drag = null;
   d.g.remove();
   if (!drop) return;
-  if (d.lane >= 0) trySpawn(d.k, d.lane);
-  else if (!d.moved) { if (B.lanes === 1) trySpawn(d.k, 0); else toast(T('道までドラッグして出撃')); }
+  const go = l => (d.spell ? trySpell(l) : trySpawn(d.k, l));
+  if (d.lane >= 0) go(d.lane);
+  else if (!d.moved) { if (B.lanes === 1) go(0); else toast(d.spell ? T('道までドラッグして使う') : T('道までドラッグして出撃')); }
+}
+function trySpell(lane) {
+  if (canCast(ME)) act('m', null, VL(lane));
+  else toast(T('コインが足りない'));
 }
 function trySpawn(k, lane) {
   lane = VL(lane);   // 画面の道 → 本当の道(相手側から見ているときは左右が逆)
@@ -677,6 +782,7 @@ function loop(now) {
   if (B.online) { if (!B.over && intro <= 0) netStep(dt); }
   else if (!B.paused && !B.over && intro <= 0) { acc += dt * B.speed; while (acc >= TICK) { sim(); acc -= TICK; if (B.over) break; } }
   for (const f of B.fx) if (f.flagGet !== undefined && !f.told) { f.told = true; toast(f.flagGet === MS ? T({ coin: '旗を取った！ コインが多くたまる', gauge: '一撃の旗を取った！ 旗のまわりの敵に城の一撃', power: '力の旗を取った！ 味方の攻撃が上がる' }[f.perk || 'coin']) : T('旗を取られた…')); }
+  for (const f of B.fx) if (f.spell && !f.told) { f.told = true; const nm = T(SPELLS[f.spell].name); toast(f.side === MS ? T('{name}！', { name: nm }) : T('相手の{name}！', { name: nm })); }
   for (const t of toasts) t.t -= dt;
   toasts = toasts.filter(t => t.t > 0);
   draw(); hud();
@@ -692,7 +798,7 @@ function hud() {
   $('hm').textContent = ME < 0 ? '-' : Math.floor(B.pl[ME].coin);
   const left = Math.max(0, Math.ceil(TIME_LIMIT - B.t));
   $('ht').textContent = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
-  if (ME >= 0) app.querySelectorAll('.pb').forEach(b => {
+  if (ME >= 0) app.querySelectorAll('.pb[data-k]').forEach(b => {
     const k = b.dataset.k, cd = B.pl[ME].cd[k] || 0;
     b.classList.toggle('poor', B.pl[ME].coin < UNITS[k].cost);
     b.classList.toggle('on', !!drag && drag.k === k);
@@ -711,6 +817,12 @@ function hud() {
     b.classList.toggle('max', max);
     b.querySelector('small').textContent = max ? 'MAX' : upCost(ME, k);
   });
+  if ($('spb') && ME >= 0) {
+    const b = $('spb'), S = SPELLS[B.pl[ME].spell];
+    b.classList.toggle('poor', B.pl[ME].coin < S.cost);
+    b.classList.toggle('on', !!drag && !!drag.spell);
+    b.querySelector('.wnd').style.width = (S.time && B.pl[ME].spell === 'wind' ? B.wind[MS] / S.time * 100 : 0) + '%';   // 追い風の残り
+  }
   const g = B.gauge[MS] / STRIKE.charge;
   app.querySelectorAll('[data-sl]').forEach(b => { b.querySelector('i').style.width = g * 100 + '%'; b.classList.toggle('ready', g >= 1); });
   $('toasts').innerHTML = toasts.slice(-2).map(t => `<div class="toast">${esc(t.msg)}</div>`).join('');
@@ -751,10 +863,18 @@ function draw() {
     cx.fillStyle = u.side !== MS ? 'rgba(220,40,40,.55)' : 'rgba(40,130,230,.55)';
     cx.beginPath(); cx.ellipse(x - w * 0.08, y + h * 0.42, w * 0.26, h * 0.13, 0, 0, 7); cx.fill();
     if (u.slowT > 0) { cx.fillStyle = 'rgba(124,200,255,.35)'; cx.beginPath(); cx.ellipse(x, y, w * 0.3, h * 0.45, 0, 0, 7); cx.fill(); }
+    if (B.wind[u.side] > 0) {   // 追い風: うしろに緑の線
+      const bk = u.side === MS ? 1 : -1; cx.strokeStyle = 'rgba(140,235,140,.8)'; cx.lineWidth = 2;
+      for (const dx of [-0.2, 0, 0.2]) { const yy = y + bk * h * (0.25 + Math.abs(dx)); cx.beginPath(); cx.moveTo(x + dx * w, yy); cx.lineTo(x + dx * w, yy + bk * h * 0.35); cx.stroke(); }
+    }
     if (im.complete && im.naturalWidth) {
       if (u.hitT > 0) cx.globalAlpha = 0.55;
       cx.drawImage(im, x - w / 2, y - h / 2, w, h);
       cx.globalAlpha = 1;
+    }
+    if (u.iceT > 0) {   // 氷: 水色の四角でつつむ
+      cx.fillStyle = 'rgba(170,225,255,.5)'; cx.strokeStyle = 'rgba(235,250,255,.95)'; cx.lineWidth = 2;
+      cx.fillRect(x - w * 0.3, y - h * 0.5, w * 0.6, h); cx.strokeRect(x - w * 0.3, y - h * 0.5, w * 0.6, h);
     }
     bar(x, y - h * 0.5 - 4, u.hp / u.max, u.side !== MS ? '#e74c3c' : '#3fa9f5', w * 0.5);
   }
@@ -768,6 +888,20 @@ function draw() {
     if (f.blast !== undefined) {
       const y0 = Y(FLAG.at - PERK.blastReach), y1 = Y(FLAG.at + PERK.blastReach);
       cx.fillStyle = 'rgba(255,200,40,.5)'; cx.fillRect(laneX(VL(f.l)) - ROAD() / 2, Math.min(y0, y1), ROAD(), Math.abs(y1 - y0));
+    }
+    if (f.spell) {   // 呪文の光
+      const S = SPELLS[f.spell];
+      if (f.spell === 'wind') { cx.fillStyle = 'rgba(140,235,140,.22)'; cx.fillRect(0, 0, W, H); }
+      else {
+        const lx = laneX(VL(f.l));
+        cx.fillStyle = f.spell === 'bolt' ? 'rgba(255,250,180,.45)' : 'rgba(150,220,255,.45)'; cx.fillRect(lx - ROAD() / 2, 0, ROAD(), H);
+        if (f.spell === 'bolt') {   // ジグザグの稲妻
+          cx.strokeStyle = '#fff6a0'; cx.lineWidth = 3; cx.beginPath();
+          for (let i = 0; i <= 10; i++) { const yy = TOP() + (BOT() - TOP()) * i / 10, xx = lx + (i % 2 ? 1 : -1) * ROAD() * 0.18; if (i) cx.lineTo(xx, yy); else cx.moveTo(xx, yy); }
+          cx.stroke();
+        }
+      }
+      if (S) { cx.font = `${Math.round(SPR() * 0.5)}px sans-serif`; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText(S.icon, f.l >= 0 ? laneX(VL(f.l)) : W / 2, H / 2); cx.textBaseline = 'alphabetic'; }
     }
     if (f.strike !== undefined) {
       const s = f.strike, y0 = Y(homeP(s, f.l)), y1 = Y(s === 0 ? cutOf(f.l) + STRIKE.reach : LANE - cutOf(f.l) - STRIKE.reach);
@@ -950,7 +1084,7 @@ function showOver() {
 }
 
 /* ---------- 画面: 結果 ---------- */
-const teamImgs = side => B.pl.map((P, i) => P.side !== side ? '' : `<span class="tm">${P.deck.map(k => `<img src="${imgSrc(UNITS[k].stats[lvOf(i, k) - 1].img)}" alt="">`).join('')}</span>`).join('');
+const teamImgs = side => B.pl.map((P, i) => P.side !== side ? '' : `<span class="tm">${P.deck.map(k => `<img src="${imgSrc(UNITS[k].stats[lvOf(i, k) - 1].img)}" alt="">`).join('')}${P.spell ? `<b class="spi">${SPELLS[P.spell].icon}</b>` : ''}</span>`).join('');
 /* 陣営の名前: ひとりで練習は「自分」「CPU」、オンラインは参加した人の名前(net.js) */
 const sideName = sd => (B && B.online ? netSideName(sd) : sd === 0 ? T('自分') : 'CPU');
 function end() {
@@ -979,4 +1113,4 @@ function end() {
 }
 
 /* テスト用(ブラウザのコンソールから: __br.B など) */
-window.__br = { get B() { return B }, sim, spawn, strike, newBattle, setPicks(p) { picks = p }, setCpu(l) { cpuLevel = l }, setLanes(n) { laneCount = n }, levelUp, play, get ME() { return ME }, get MS() { return MS } };
+window.__br = { get B() { return B }, sim, spawn, strike, cast, setSpell(k) { spell = k }, newBattle, setPicks(p) { picks = p }, setCpu(l) { cpuLevel = l }, setLanes(n) { laneCount = n }, levelUp, play, get ME() { return ME }, get MS() { return MS } };
