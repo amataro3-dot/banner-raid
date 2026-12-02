@@ -1,4 +1,4 @@
-/* BANNER RAID の数値(キャラ10体・Lv3まで。v=11・v=14 で強さを調整)。強さの調整はここだけ直せばよい。
+/* BANNER RAID の数値(キャラ12体・Lv3まで。呪文3つ。v=11・v=14 で強さを調整)。強さの調整はここだけ直せばよい。
    - 道の長さは 100(自分の城 0 → 相手の城 100)。range・spd もこの長さで数える(spd は 1秒に進む長さ)。
    - rate は「何秒に1回」。cd は出撃したあと、次に出せるまでの秒数。size は絵の大きさ(1 がふつう)。
    - キャラは lv[0]〜lv[2] が Lv1〜Lv3。Lv2・Lv3 は、前のレベルから変わるところだけ書く。
@@ -38,6 +38,7 @@ const PERK_ICON = { coin: '💰', gauge: '⚡', power: '⚔' };
    とくべつな力: crit(会心の確率) / pierce(前に並んだ何体まで当たる) / splash(まわりにも当たる長さ) / slowOnHit(当てた敵を遅くする)
    sniper(城とHPの多い敵をねらう) / reflect(受けたダメージをはね返す割合) / regen(1秒に回復) / heal・healAll(回復)
    haste(まわりの攻撃を速く) / hasteMove(まわりの歩きを速く) / coin(1秒にふえるコイン) / repair(1秒に城を直す) / gauge(城の一撃が速くたまる割合) / stopAt(城からこの長さで止まる)
+   squad(1回で何人出るか。値段は全員ぶん) / vsTank(HP が TANK_HP 以上の敵に、ダメージ × これ)
    build(城が満タンなら旗の手前にバリケードを建てて、もどる) / cdCut(出ているあいだ、持ち主の出撃の待ち時間をこの割合だけ短く)
    戦わないキャラ(coin・repair)は、前に味方がいるときだけ進む(v=14) */
 const UNITS = {
@@ -61,10 +62,10 @@ const UNITS = {
     { name: 'ナイト', img: 'knight', hp: 700, dmg: 18, rate: 1.1, range: 6, spd: 7, desc: 'HPが高く、前で敵を止める。攻撃は弱い' },
     { img: 'knight2', hp: 950, desc: 'HPアップ' },
     { name: 'パラディン', img: 'paladin', hp: 1100, dmg: 26, reflect: 0.3, regen: 8, desc: '受けたダメージの一部をはね返す。少しずつ自分も回復' } ] },
-  golem: { role: 'tank', cost: 130, cd: 14, up: [130, 260], lv: [
-    { name: 'ゴーレム', img: 'golem', hp: 1900, dmg: 32, rate: 1.6, range: 6, spd: 5, size: 1.25, desc: 'HPがとても多い。歩くのは遅い' },
-    { img: 'golem2', hp: 2500, desc: 'HPアップ' },
-    { img: 'golem3', splash: 8, desc: '攻撃がまわりの敵にも当たる(地ならし)' } ] },
+  golem: { role: 'tank', cost: 300, cd: 20, up: [200, 400], lv: [
+    { name: 'ゴーレム', img: 'golem', hp: 5000, dmg: 70, rate: 2.2, range: 7, spd: 3, size: 1.4, desc: 'HPがとても多い。とても高くて、とても遅い。前でずっと止める' },
+    { img: 'golem2', hp: 6500, desc: 'HPアップ' },
+    { img: 'golem3', dmg: 110, desc: '攻撃力アップ' } ] },
   cleric: { role: 'heal', cost: 85, cd: 9, up: [85, 170], lv: [
     { name: 'クレリック', img: 'cleric', hp: 150, heal: 70, rate: 1.6, range: 18, spd: 7, desc: '味方1体を大きく回復' },
     { img: 'cleric2', heal: 95, desc: '回復量アップ' },
@@ -81,11 +82,33 @@ const UNITS = {
     { name: 'エンジニア', img: 'engineer', hp: 200, range: 0, spd: 3, repair: 12, stopAt: 6, build: true, desc: '戦わない。城が無事なら旗の手前にバリケードを建てて、もどる。城がけずられたら直す' },
     { img: 'engineer2', repair: 20, desc: '城を直す量が増える' },
     { img: 'engineer3', gauge: 0.5, desc: '城の一撃のゲージも速くたまる' } ] },
+  /* v=27 で追加。進化はしない(強くなるだけ)。v=28: タイタン → ヴァイキング(もとのゴーレムの数値)。ゴーレムはもとのタイタンの数値 */
+  shinobi: { role: 'atk', cost: 70, cd: 5, up: [70, 140], lv: [
+    { name: 'シノビ', img: 'shinobi', hp: 90, dmg: 12, rate: 0.8, range: 6, spd: 13, size: 0.48, squad: 3, vsTank: 3, desc: '3人で出る。足が速い。HPの多い敵(タンク)に3倍ダメージ' },
+    { img: 'shinobi2', hp: 110, dmg: 15, desc: 'HP・攻撃アップ' },
+    { img: 'shinobi2', squad: 4, desc: '4人で出る' } ] },
+  viking: { role: 'tank', cost: 100, cd: 14, up: [100, 200], lv: [
+    { name: 'ヴァイキング', img: 'viking', hp: 1900, dmg: 32, rate: 1.6, range: 6, spd: 5, size: 1.1, desc: 'HPがとても多い。歩くのは遅い' },
+    { img: 'viking2', hp: 2500, desc: 'HPアップ' },
+    { img: 'viking3', splash: 8, desc: '攻撃がまわりの敵にも当たる(地ならし)' } ] },
 };
 const UNIT_KEYS = Object.keys(UNITS);
 
 /* バリケード(v=14): エンジニアが旗の手前(旗から gap だけ自分の城より)に建てる。攻撃しない。敵だけを止める。1本の道に1つまで。旗の数には入らない */
 const BARRICADE = { hp: 800, gap: 4 };
+const TANK_HP = 600;            // vsTank(シノビ)が「HP の多い敵」とみなす、最大HP
+
+/* 呪文(v=27): キャラ選びで1つ選ぶ。コインで使う。待ち時間はない。lane: true は道を1本選ぶ(ボタンを道へドラッグ)
+   bolt 雷 = 選んだ道の敵ぜんぶに dmg(城には当たらない)
+   ice 氷 = 選んだ道の敵が time 秒、動かず攻撃もしない。とけたあと guard 秒は、もう固まらない(連発で止めつづけないように)
+   数値は自動対戦で決めた(2026-12-02。同じ4体で呪文なし 30% → 雷 36%・氷 39%・追い風 36%)
+   wind 追い風 = 味方全員(全部の道)の歩く速さ × move、攻撃の速さ × atk を time 秒 */
+const SPELLS = {
+  bolt: { name: '雷', icon: '🌩️', cost: 150, lane: true, dmg: 250, desc: '選んだ道の敵ぜんぶに250ダメージ(城には当たらない)' },
+  ice: { name: '氷', icon: '❄️', cost: 70, lane: true, time: 5, guard: 3, desc: '選んだ道の敵を5秒固める(動かない・攻撃しない)' },
+  wind: { name: '追い風', icon: '🍃', cost: 60, lane: false, time: 8, move: 1.5, atk: 1.4, desc: '味方全員が8秒速くなる(歩く×1.5・攻撃×1.4)' },
+};
+const SPELL_KEYS = Object.keys(SPELLS);
 const ROLE_NAME = { atk: 'アタッカー', tank: 'タンク', heal: 'ヒーラー', sup: 'サポート' };
 
 /* レベルごとの数値をまとめる(Lv1 から順に、変わるところを重ねる) */
@@ -105,7 +128,11 @@ const ENEMIES = {
 const ENEMY_LV = [1, 1.3, 1.6];
 const ENEMY_UP = [1, 2];        // CPU が強化する値段 = 値段 × これ
 
-/* CPU の強さ(コインのたまる速さの倍率)。v=15: ふつう・むずかしいは同じ頭(cpuThink)、かんたんは、やさしい頭(cpuThinkEasy)。
+/* CPU の強さ(コインのたまる速さの倍率)。かんたん = やさしい頭(cpuThinkEasy)、ふつう = cpuThink、
+   むずかしい・たつや(英語・韓国語は Oni)= かしこい頭(cpuThinkSmart。v=26〜。設定は game.js の AI_SMART)。
+   むずかしい・たつや はコインの速さは同じ(×1.0)で、頭だけがちがう。
    CPU は最初の CPU_WAIT 秒は出撃しない(v=15 から 0 = 最初から出す) */
 const CPU_WAIT = 0;
-const CPU_LEVELS = { easy: 0.6, normal: 0.75, hard: 1.0 };
+const CPU_LEVELS = { easy: 0.6, normal: 0.75, hard: 1.0, oni: 1.0 };
+/* たつや の4体: 自動対戦で強かった組み合わせから、毎回ランダムに1つ(相手の4体は見ない。v=26) */
+const CPU_DECKS = [['viking', 'cleric', 'bard', 'merchant'], ['mage', 'knight', 'viking', 'merchant'], ['mage', 'viking', 'cleric', 'merchant'], ['sword', 'lancer', 'cleric', 'bard'], ['mage', 'knight', 'cleric', 'merchant'], ['mage', 'knight', 'merchant', 'engineer'], ['sword', 'mage', 'cleric', 'bard'], ['sword', 'archer', 'lancer', 'bard'], ['sword', 'archer', 'viking', 'merchant'], ['lancer', 'knight', 'bard', 'merchant']];
