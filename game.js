@@ -77,6 +77,7 @@ function newBattle(seed, opt) {
     speed: 1, paused: false,
   };
   if (!on) { pl[1].deck = cpuLevel === 'oni' ? cpuDeckOni(B.rng) : cpuDeck(B.rng); pl[1].spell = SPELL_KEYS[Math.floor(B.rng() * SPELL_KEYS.length)]; }
+  if (!on && window.BR_MIRROR) { pl[1].deck = picks.slice(); pl[1].spell = SPELLS[spell] ? spell : pl[1].spell; }   // テスト: CPU も自分と同じ4体・呪文(ミラー)
 }
 const sideOf = p => B.pl[p].side;
 const lvOf = (p, k) => B.pl[p].lv[k] || 1;
@@ -426,9 +427,14 @@ function cpuThinkEasy(dt) {
    - 攻める: 1本の道(押す道)を決めて、壁 → うしろにアタッカー・回復 の順に重ねる
    - レベル上げ: 決めた順番で、コインがあまったら(たつやは最初にナイトを Lv3 = パラディン) */
 const AI_SMART = {
-  hard: { think: 0.4, reserve: 140, upFrom: 12, opening: false, push: false, strikeHp: 650, merchant: false },
-  oni:  { think: 0.2, reserve: 60,  upFrom: 0,  opening: true,  push: true,  strikeHp: 500, merchant: true },
+  hard: { think: 0.4, reserve: 140, upFrom: 12, opening: false, push: false, strikeHp: 650, merchant: false, econ: 90, mMax: 8, mSafe: 15, defK: 1.4, guard: 35, hunt: 120 },
+  oni:  { think: 0.2, reserve: 60,  upFrom: 0,  opening: true,  push: true,  strikeHp: 500, merchant: true,  econ: 90, mMax: 8, mSafe: 15, defK: 1.4, guard: 35, hunt: 160 },
 };
+/* v=28 で足した設定(むずかしい・たつや):
+   econ = 4体にマーチャントがいれば、この秒まで「マーチャント Lv2 → 出す → アタッカー Lv2 → マーチャント Lv3 → 出す → アタッカー Lv3」
+   mMax = マーチャントを何体まで重ねて出すか。mSafe = 城からこの距離より近くに敵がいなければ、マーチャントを出す
+   defK = 守るときの、敵の強さの見つもり(大きいほど早めに守る)。guard = 城からこの距離に敵がいて、その道に味方がいなければ守る
+   hunt = 相手のマーチャント・エンジニアがいる道を、攻める道に選びやすくする点数 */
 const LV_VAL = [1, 1.7, 2.6];
 const isPassive = d => !!(d.coin || d.repair);
 const uVal = u => (u.wall ? u.hp / 12 : u.d.cost / (u.d.squad || 1) * LV_VAL[u.lv - 1] * (0.35 + 0.65 * u.hp / u.max));
@@ -485,7 +491,11 @@ function cpuThinkSmart(dt, o) {
   };
   // 1) 守る: 城に近い敵が、その道の味方より強い
   let dl = -1, dv = 0;
-  for (let l = 0; l < B.lanes; l++) { const I = L[l]; const need = I.foeNear * 1.15 - I.mine; if (I.front < 55 && need > dv) { dv = need; dl = l; } }
+  for (let l = 0; l < B.lanes; l++) {
+    const I = L[l]; let need = I.foeNear * (o.defK || 1.15) - I.mine;
+    if (o.guard && I.front < o.guard && !I.myFight) need = Math.max(need, 1);   // 城に近い敵がいて、味方がだれもいない道
+    if (I.front < 55 && need > dv) { dv = need; dl = l; }
+  }
   if (dl >= 0) {
     const I = L[dl];
     let k = null;
@@ -496,6 +506,24 @@ function cpuThinkSmart(dt, o) {
     if (k) { spawn(1, k, dl); return; }
     if (dv > 150) return;   // コインをためて守る
   }
+  // 2a) 最初の作戦(v=28、むずかしい・たつや): マーチャントがいれば、先に稼ぐ
+  //     マーチャント Lv2 → 出す → アタッカー Lv2 → マーチャント Lv3 → 出す → アタッカー Lv3。ためているあいだは、守るときだけ出す
+  if (o.econ && deck.includes('merchant') && !A.econDone) {
+    if (B.t > o.econ) A.econDone = true;
+    else {
+      const atk = A.econAtk || (A.econAtk = dps.slice().sort((a, b) => UNITS[a].cost - UNITS[b].cost)[0] || fight[0]);
+      const safe = L.reduce((m, I, l) => (I.mine - I.foe > L[m].mine - L[m].foe ? l : m), 0);
+      const st = A.econ || (A.econ = { m: 0 });
+      const lvM = lvOf(1, 'merchant'), lvA = atk ? lvOf(1, atk) : LV_MAX;
+      if (lvM < 2) { levelUp(1, 'merchant'); return; }
+      if (st.m < 1) { if (spawn(1, 'merchant', safe)) st.m = 1; return; }
+      if (lvA < 2) { levelUp(1, atk); return; }
+      if (lvM < 3) { levelUp(1, 'merchant'); return; }
+      if (st.m < 2) { if (spawn(1, 'merchant', safe)) st.m = 2; return; }
+      if (lvA < 3) { levelUp(1, atk); return; }
+      A.econDone = true;
+    }
+  }
   // 2) 最初の作戦(たつや): ナイトがいれば、最初にパラディンまで上げる
   if (o.opening && deck.includes('knight') && lvOf(1, 'knight') < LV_MAX && B.t < 40) {
     if (levelUp(1, 'knight')) return;
@@ -503,10 +531,12 @@ function cpuThinkSmart(dt, o) {
   }
   // 3) マーチャント・エンジニア(安全なときだけ)
   for (const k of deck) {
-    const d = defOf(1, k); if (!isPassive(d) || !ok(k) || B.units.some(u => u.owner === 1 && u.k === k)) continue;
+    const d = defOf(1, k); if (!isPassive(d) || !ok(k)) continue;
+    const out = B.units.filter(u => u.owner === 1 && u.k === k).length;
+    if (out >= (d.coin && o.mMax ? o.mMax : 1)) continue;   // v=28: マーチャントは mMax 体まで重ねる(ほかは1体)
     if (d.repair && B.castle[1] < B.castleMax[1] * 0.9 || d.coin && o.merchant && B.t < 200 || B.t > 15) {
       const safe = L.reduce((m, I, l) => (I.mine - I.foe > L[m].mine - L[m].foe ? l : m), 0);
-      if (L.every(I => I.front > 45)) { spawn(1, k, safe); return; }
+      if (L.every(I => I.front > (d.coin && o.mSafe != null ? o.mSafe : 45))) { spawn(1, k, safe); return; }
     }
   }
   // 4) レベル上げ
@@ -519,6 +549,7 @@ function cpuThinkSmart(dt, o) {
   for (let l = 0; l < B.lanes; l++) {
     const I = L[l], f = B.flags[l];
     let sc = (I.mine - I.foe) * 0.8 + (f.own === 0 ? 120 : f.own === -1 ? 160 : 0) + (f.perk === 'coin' ? 60 : f.perk === 'power' ? 40 : 30) + (o.push && l === A.pushLane ? 150 : 0) + B.rng() * (o.push ? 40 : 200);
+    if (o.hunt && B.units.some(u => u.side === 0 && u.lane === l && u.hp > 0 && isPassive(u.d))) sc += o.hunt;   // 相手のマーチャント・エンジニアをねらう
     if (sc > ps) { ps = sc; pl = l; }
   }
   A.pushLane = pl;
