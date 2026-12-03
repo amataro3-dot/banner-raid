@@ -2,7 +2,9 @@
    画面: home(ホーム)→ draft(キャラ選び)→ play(対戦)→ end(結果)
    - 戦場の計算は sim() だけ。1秒に30コマ(TICK)で進み、ランダムはシード付き(rng)。
      オンライン対戦では「何コマ目に・だれが・何を出したか」だけをやりとりして、2人のスマホで同じ計算をする予定。
-   - 陣営: side 0 = 自分(下の城、道の 0)、side 1 = 相手(上の城、道の LANE)。 */
+   - 陣営: side 0 = 自分(下の城、道の 0)、side 1 = 相手(上の城、道の LANE)。
+   - 三つ城(2026-12-03〜): 道は3本。城は1人3つ(左・真ん中・右。B.castle[陣営][道])。2つ落としたら勝ち。
+     左右の道のまん中に中継所(B.relay[道])。中継所を取って、その道の相手の城を落とすと、道が曲がって相手の真ん中の城へ(u.dg)。 */
 
 const $ = id => document.getElementById(id);
 const app = $('app');
@@ -27,35 +29,39 @@ function makeRng(seed) {   // mulberry32(同じ種なら、どのスマホでも
   return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 const DIR = [1, -1];
-/* 道 l の城の前(せり出しぶん cut を足す)。l をわたさないときは、城そのもの(0 と LANE) */
-const cutOf = l => (l === undefined || !B || !B.lay ? 0 : B.lay[l].cut);
-const homeP = (s, l) => (s === 0 ? cutOf(l) : LANE - cutOf(l));
-const fromHome = (s, p, l) => (s === 0 ? p - cutOf(l) : LANE - cutOf(l) - p);   // 道 l で、自分の城の前からの長さ
-const clampP = (p, l) => Math.max(cutOf(l), Math.min(LANE - cutOf(l), p));
+/* 城の前(どの道も同じ長さ。三つ城でせり出しはなくした) */
+const homeP = s => (s === 0 ? 0 : LANE);
+const fromHome = (s, p) => (s === 0 ? p : LANE - p);   // 自分の城の前からの長さ
+const clampP = p => Math.max(0, Math.min(LANE, p));
+const isSideLane = l => l === 0 || l === 2;
+const castleUp = (s, l) => B.castle[s][l] > 0;
+const fallenN = s => B.castle[s].filter(h => h <= 0).length;           // 落とされた城の数
+const castleSum = s => B.castle[s].reduce((a, h) => a + Math.max(0, h), 0);
+const joinP = s => (s === 0 ? LANE - BEND.join : BEND.join);           // 曲がった道が、真ん中の道に入る所
+/* 曲がった道を歩いているキャラ(u.dg)の、見た目の場所(道の長さ p と、横の割合 q: 0 = もとの道、1 = 真ん中の道) */
+const dgPos = u => { const q = Math.min(1, u.dg / BEND.len); return { p: u.dgFrom + (joinP(u.side) - u.dgFrom) * q, q }; };
 
 /* ---------- 対戦の状態 ---------- */
 let B = null;
 let picks = (LS.get('br-picks') || '').split(',').filter(k => UNITS[k]).slice(0, 4);
 let spell = SPELLS[LS.get('br-spell')] ? LS.get('br-spell') : 'bolt';   // 呪文(v=27)
 let cpuLevel = CPU_LEVELS[LS.get('br-cpu')] ? LS.get('br-cpu') : 'normal';
-let laneCount = [1, 2, 3].includes(+LS.get('br-lanes')) ? +LS.get('br-lanes') : 2;   // 道の数(基本は2本。1本・3本も選べる)
 
 /* 対戦に出る人(プレイヤー)は B.pl。1人ずつ、陣営・コイン・待ち時間・レベル・4体を持つ。
    陣営(side)は 0 と 1。城・城の一撃のゲージ・旗は陣営で共有(チーム戦では1つの陣営に何人もいる)。
-   opt.online: { players: [{ side, deck }, ...], lanes } のときはオンライン対戦(CPU なし)。
+   opt.online: { players: [{ side, deck }, ...] } のときはオンライン対戦(CPU なし)。道はいつも3本。
    ひとりで練習: pl[0] = 自分(side 0)、pl[1] = CPU(side 1)。 */
 function newBattle(seed, opt) {
-  const on = opt && opt.online, lanes = on ? on.lanes : laneCount;
+  const on = opt && opt.online, lanes = LANES;
   const mk = (side, deck, coin, rate, kind, sp) => ({ side, deck: deck.slice(), coin, rate, kind: kind || 'u', cd: {}, lv: {}, spent: 0, spell: SPELLS[sp] ? sp : null });
   const pl = on ? on.players.map(p => mk(p.side, p.deck, START_COIN, 1, 'u', p.spell))
     : [mk(0, picks, START_COIN, 1, 'u', spell), mk(1, [], START_COIN, CPU_LEVELS[cpuLevel])];   // kind 'e' にすると CPU軍(ゴブリンたち)で戦う
   const size = [0, 1].map(sd => Math.max(1, pl.filter(p => p.side === sd).length));
   B = {
     tick: 0, t: 0, rng: makeRng(seed || 1), uid: 1, lanes, pl,
-    castleMax: size.map(n => CASTLE_HP * n), castle: size.map(n => CASTLE_HP * n), gauge: [0, 0],
+    castleMax: size.map(n => CASTLE_HP * n), castle: size.map(n => [0, 1, 2].map(() => CASTLE_HP * n)), gauge: [0, 0],   // 城は陣営ごとに3つ(道ごと)
     wind: [0, 0],   // 追い風の残り秒数(陣営ごと)
-    lay: LANE_SET[lanes],   // 道ごとの形と旗の特典
-    flags: LANE_SET[lanes].map(L => ({ own: -1, prog: 0, perk: L.perk })),   // prog: +1 で side 0、-1 で side 1 のもの
+    relay: [0, 1, 2].map(l => (isSideLane(l) ? { own: -1, hp: RELAY.max } : null)),   // 中継所(左右の道だけ)。own: -1 だれのものでもない / 0 / 1
     cpu: !on, online: !!on,
     units: [], fx: [], over: null, kills: [0, 0],
     ai: { next: null, think: 0, easy: cpuLevel === 'easy', mode: cpuLevel },
@@ -99,7 +105,8 @@ function spawn(p, k, lane) {
   const n = d.squad || 1;   // シノビは何人かで出る(横にならべる)
   for (let i = 0; i < n; i++) {
     const x = n > 1 ? (i / (n - 1)) * 1.6 - 0.8 + (B.rng() - 0.5) * 0.2 : B.rng() * 2 - 1;
-    B.units.push({ id: B.uid++, side, owner: p, k, d, lane, img: d.img, lv: lvOf(p, k), p: homeP(side, lane) + DIR[side] * (3 - (i % 2) * 1.5), hp: d.hp, max: d.hp, atkT: 0.3, slowT: 0, x, hitT: 0, act: 0 });
+    // cnt: 中継所を通ったときに数えるキャラ(1回の出撃で1体。シノビは先頭だけ)
+    B.units.push({ id: B.uid++, side, owner: p, k, d, lane, img: d.img, lv: lvOf(p, k), p: homeP(side) + DIR[side] * (3 - (i % 2) * 1.5), hp: d.hp, max: d.hp, atkT: 0.3, slowT: 0, x, hitT: 0, act: 0, cnt: i === 0, dg: null });
   }
   return true;
 }
@@ -114,22 +121,23 @@ function cast(p, lane) {
   const P = B.pl[p], k = P.spell, S = SPELLS[k], side = P.side, o = 1 - side;
   P.coin -= S.cost; P.spent += S.cost;
   lane = Math.max(0, Math.min(B.lanes - 1, lane | 0));
-  if (k === 'bolt') { for (const u of B.units) if (u.side === o && u.hp > 0 && u.lane === lane) hurt(u, S.dmg, side); }
-  else if (k === 'ice') { for (const u of B.units) if (u.side === o && u.hp > 0 && u.lane === lane && !u.wall && !(u.iceT > 0) && !(u.iceG > 0)) u.iceT = S.time; }
+  if (k === 'bolt') { for (const u of B.units) if (u.side === o && u.hp > 0 && u.lane === lane && u.dg === null) hurt(u, S.dmg, side); }
+  else if (k === 'ice') { for (const u of B.units) if (u.side === o && u.hp > 0 && u.lane === lane && u.dg === null && !u.wall && !(u.iceT > 0) && !(u.iceG > 0)) u.iceT = S.time; }
   else if (k === 'wind') B.wind[side] = Math.max(B.wind[side], S.time);
   B.fx.push({ spell: k, side, l: S.lane ? lane : -1, t: k === 'wind' ? 0.8 : 0.6 });
   return true;
 }
 
-/* 城の一撃(陣営で1つのゲージ。チームのだれが撃ってもいい) */
+/* 城の一撃(陣営で1つのゲージ。チームのだれが撃ってもいい)。落とされた城の道には撃てない */
 function strike(side, lane) {
   if (B.over || B.gauge[side] < STRIKE.charge) return false;
   lane = Math.max(0, Math.min(B.lanes - 1, lane | 0));
+  if (!castleUp(side, lane)) return false;
   B.gauge[side] = 0;
-  for (const u of B.units) if (u.side !== side && u.hp > 0 && u.lane === lane && fromHome(side, u.p, lane) <= STRIKE.reach) {
+  for (const u of B.units) if (u.side !== side && u.hp > 0 && u.lane === lane && u.dg === null && fromHome(side, u.p) <= STRIKE.reach) {
     hurt(u, STRIKE.dmg, side);
     u.p += DIR[1 - side] * -STRIKE.push;   // 城から遠ざける
-    u.p = clampP(u.p, lane);
+    u.p = clampP(u.p);
   }
   B.fx.push({ strike: side, l: lane, t: 0.6 });
   return true;
@@ -148,31 +156,49 @@ function hurt(u, v, bySide) {
 }
 
 /* ---------- 1コマ進める ---------- */
+/* キャラ u の前にある「たたく物」: 相手の中継所(通れない)か、その道の相手の城。なければ null
+   kind 'relay' = 中継所(自分のもの以外。まだ通りぬけていないとき) / 'castle' = 城 */
+function obstacleOf(u) {
+  const s = u.side, o = 1 - s, l = u.lane, R = B.relay[l];
+  if (R && R.own !== s && (RELAY.at - u.p) * DIR[s] >= -0.5) return { kind: 'relay', p: RELAY.at, l };
+  if (castleUp(o, l)) return { kind: 'castle', p: homeP(o), l };
+  return null;
+}
+/* たたく物にダメージ。城が落ちた / 中継所を取った ときは演出を出す */
+function hitObstacle(ob, v, s) {
+  if (ob.kind === 'castle') {
+    const o = 1 - s, was = B.castle[o][ob.l];
+    B.castle[o][ob.l] = Math.max(0, was - v);
+    if (was > 0 && B.castle[o][ob.l] <= 0) B.fx.push({ fall: o, l: ob.l, t: 1.2 });
+  } else {
+    const R = B.relay[ob.l];
+    R.hp -= v;
+    if (R.hp <= 0) { R.own = s; R.hp = RELAY.taken; B.fx.push({ relayGet: s, l: ob.l, t: 0.8 }); }
+  }
+}
+
 function sim() {
   if (B.over) return;
   const dt = TICK;
   B.tick++; B.t = B.tick * TICK;
 
   for (const s of [0, 1]) {
-    let fix = 0, boost = 0;
-    for (const u of B.units) if (u.side === s && u.hp > 0) { fix += u.d.repair || 0; boost += u.d.gauge || 0; }
-    if (fix && B.castle[s] > 0) B.castle[s] = Math.min(B.castleMax[s], B.castle[s] + fix * dt);
+    let boost = 0;
+    for (const u of B.units) if (u.side === s && u.hp > 0) boost += u.d.gauge || 0;
     B.gauge[s] = Math.min(STRIKE.charge, B.gauge[s] + dt * (1 + Math.min(1, boost)));
     if (B.wind[s] > 0) B.wind[s] = Math.max(0, B.wind[s] - dt);
   }
-  // コインは1人ずつ(旗のぶんは、その陣営のみんなに)
+  // コインは1人ずつ(中継所のぶんは、その陣営のみんなに)
   B.pl.forEach((P, i) => {
     let bonus = 0;
     for (const u of B.units) if (u.owner === i && u.hp > 0) bonus += u.d.coin || 0;
-    for (const f of B.flags) if (f.own === P.side && f.perk === 'coin') bonus += PERK.coin;   // コインの旗
+    for (const R of B.relay) if (R && R.own === P.side) bonus += RELAY.coin;
     P.coin = Math.min(COIN_MAX, P.coin + (COIN_PER_SEC * P.rate + bonus) * dt);
     for (const k in P.cd) if (P.cd[k] > 0) P.cd[k] -= dt;
   });
-  flagStep(dt);
   if (B.cpu) cpuThink(dt);
 
   const live = B.units.filter(u => u.hp > 0);
-  const power = [0, 1].map(s => 1 + B.flags.filter(f => f.own === s && f.perk === 'power').length * PERK.power);   // 力の旗
   for (const u of live) {
     if (u.hp <= 0 || u.wall) continue;   // バリケードは何もしない
     const d = u.d, s = u.side, dir = DIR[s], o = 1 - s;
@@ -184,82 +210,99 @@ function sim() {
     if (u.iceT > 0) { u.iceT -= dt; if (u.iceT <= 0) u.iceG = SPELLS.ice.guard; continue; }
     const wind = B.wind[s] > 0 ? SPELLS.wind : null, wMove = wind ? wind.move : 1;   // 追い風
     const slowF = u.slowT > 0 ? 1 - (u.slowP || 0.45) : 1;
+    if (u.act > 0) u.act -= dt;
 
-    // 前にいる相手(前 = 自分の進む向き)。少しだけ重なっていても前とみなす
+    // 曲がった道を歩いている: だれとも戦わず、真ん中の道に入るまで歩く
+    if (u.dg !== null) {
+      u.dg += d.spd * slowF * wMove * dt;
+      if (u.dg >= BEND.len) { u.lane = 1; u.p = joinP(s); u.dg = null; }
+      continue;
+    }
+    // 中継所を通りぬけた(自分の中継所の HP が +60。1回の出撃で1回)
+    const R = B.relay[u.lane];
+    if (R && R.own === s && u.cnt && !u.passed && (u.p - RELAY.at) * dir >= 0) { u.passed = true; R.hp = Math.min(RELAY.max, R.hp + RELAY.pass); }
+    // 左右の道で、その道の相手の城が落ちている: 中継所から先は、曲がって相手の真ん中の城へ
+    if (isSideLane(u.lane) && !castleUp(o, u.lane) && !(d.coin || d.repair) && (!R || R.own === s || (u.p - RELAY.at) * dir > 0) && (u.p - RELAY.at) * dir >= -0.3) {
+      u.dg = 0; u.dgFrom = u.p;
+      continue;
+    }
+
+    // 前にいる相手(前 = 自分の進む向き)。少しだけ重なっていても前とみなす。曲がった道にいる相手は数えない
     let near = null, nd = Infinity;
     const foes = [];
-    for (const v of live) if (v.side === o && v.hp > 0 && v.lane === u.lane) {
+    for (const v of live) if (v.side === o && v.hp > 0 && v.lane === u.lane && v.dg === null) {
       const g = (v.p - u.p) * dir;
       if (g >= -1.5) { foes.push([v, g]); if (g < nd) { nd = g; near = v; } }
     }
-    const castleGap = (homeP(o, u.lane) - u.p) * dir;
+    const ob = obstacleOf(u);
+    const obGap = ob ? (ob.p - u.p) * dir : Infinity;
 
     let haste = 1, hasteMove = 1;
-    for (const b of live) if (b.side === s && b !== u && b.d.haste && b.hp > 0 && b.lane === u.lane && Math.abs(b.p - u.p) <= b.d.range) { haste = Math.max(haste, b.d.haste); hasteMove = Math.max(hasteMove, b.d.hasteMove || 1); }
+    for (const b of live) if (b.side === s && b !== u && b.d.haste && b.hp > 0 && b.lane === u.lane && b.dg === null && Math.abs(b.p - u.p) <= b.d.range) { haste = Math.max(haste, b.d.haste); hasteMove = Math.max(hasteMove, b.d.hasteMove || 1); }
     u.atkT -= dt * haste * (wind ? wind.atk : 1) * (u.slowT > 0 ? 0.7 : 1);
 
     let stop = false;
     if (d.coin || d.repair) {
-      // 戦わないキャラ: 前に味方がいるときだけ進む。エンジニアは城が満タンなら旗の手前にバリケードを建てて、もどる
-      const me = fromHome(s, u.p, u.lane);
+      // 戦わないキャラ: 前に味方がいるときだけ進む。
+      // エンジニア: 自分の道の城がけずられていたら直す → 満タンなら自分の中継所へ行って直す → 中継所がなければバリケードを建てて、もどる
+      const me = fromHome(s, u.p);
       let goal = d.stopAt;
       if (d.build) {
-        const wall = live.some(w => w.wall && w.side === s && w.lane === u.lane && w.hp > 0);
-        if (u.back && !wall && me <= d.stopAt + 1) u.back = false;
-        if (!u.back && !wall && B.castle[s] >= B.castleMax[s]) goal = fromHome(s, FLAG.at, u.lane) - BARRICADE.gap;
-        if (goal > d.stopAt && me >= goal - 0.5) {
-          B.units.push({ id: B.uid++, side: s, owner: u.owner, k: 'barricade', d: { hp: BARRICADE.hp, cost: 0, range: 0, spd: 0, wall: true }, lane: u.lane, img: '', lv: 1, p: u.p, hp: BARRICADE.hp, max: BARRICADE.hp, atkT: 0, slowT: 0, x: 0, hitT: 0, act: 0, wall: true });
-          B.fx.push({ txt: '🔨', p: u.p, x: 0, l: u.lane, t: 0.6 });
-          u.back = true; goal = d.stopAt;
+        const up = castleUp(s, u.lane), hurtC = up && B.castle[s][u.lane] < B.castleMax[s];
+        if (hurtC) B.castle[s][u.lane] = Math.min(B.castleMax[s], B.castle[s][u.lane] + d.repair * dt);
+        else if (R && R.own === s) {
+          goal = fromHome(s, RELAY.at) - 3;
+          if (me >= goal - 1.5 && R.hp < RELAY.max) { R.hp = Math.min(RELAY.max, R.hp + d.repair * dt); u.act = Math.max(u.act, 0.05); }
+        } else {
+          const wall = live.some(w => w.wall && w.side === s && w.lane === u.lane && w.hp > 0);
+          if (u.back && !wall && me <= d.stopAt + 1) u.back = false;
+          if (!u.back && !wall) goal = fromHome(s, RELAY.at) - BARRICADE.gap;
+          if (goal > d.stopAt && !u.back && me >= goal - 0.5) {
+            B.units.push({ id: B.uid++, side: s, owner: u.owner, k: 'barricade', d: { hp: BARRICADE.hp, cost: 0, range: 0, spd: 0, wall: true }, lane: u.lane, img: '', lv: 1, p: u.p, hp: BARRICADE.hp, max: BARRICADE.hp, atkT: 0, slowT: 0, x: 0, hitT: 0, act: 0, wall: true, dg: null });
+            B.fx.push({ txt: '🔨', p: u.p, x: 0, l: u.lane, t: 0.6 });
+            u.back = true; goal = d.stopAt;
+          }
         }
-      }
+      } else if (d.repair && castleUp(s, u.lane)) B.castle[s][u.lane] = Math.min(B.castleMax[s], B.castle[s][u.lane] + d.repair * dt);
       stop = true;   // 動きはここで決める(下の「進む」は使わない)
-      const cover = live.some(a => a.side === s && a.lane === u.lane && a.hp > 0 && !a.wall && !a.d.coin && !a.d.repair && fromHome(s, a.p, u.lane) > me + 2);
-      if (me < goal - 0.5 && cover && nd > 3) u.p += dir * d.spd * slowF * wMove * dt;
+      const cover = live.some(a => a.side === s && a.lane === u.lane && a.hp > 0 && a.dg === null && !a.wall && !a.d.coin && !a.d.repair && fromHome(s, a.p) > me + 2);
+      if (me < goal - 0.5 && (cover || goal > d.stopAt && me < goal - 0.5 && R && R.own === s && !foes.some(([v, g]) => g < 25)) && nd > 3 && obGap > 3) u.p += dir * d.spd * slowF * wMove * dt;
       else if (me > goal + 0.5) u.p -= dir * d.spd * slowF * wMove * dt;
-      u.p = clampP(u.p, u.lane);
+      u.p = clampP(u.p);
     } else if (d.heal) {
-      stop = nd <= d.range || castleGap <= d.range;
-      const hurtAllies = live.filter(a => a.side === s && a.hp > 0 && !a.wall && a.lane === u.lane && a.hp < a.max && Math.abs(a.p - u.p) <= d.range);
+      stop = nd <= d.range || obGap <= d.range;
+      const hurtAllies = live.filter(a => a.side === s && a.hp > 0 && !a.wall && a.lane === u.lane && a.dg === null && a.hp < a.max && Math.abs(a.p - u.p) <= d.range);
       if (hurtAllies.length && u.atkT <= 0) {
         if (d.healAll) hurtAllies.forEach(a => { a.hp = Math.min(a.max, a.hp + d.heal); B.fx.push({ ring: '#4caf50', p: a.p, x: a.x, l: u.lane, t: 0.35 }); });
         else { const a = hurtAllies.sort((a1, a2) => a1.hp / a1.max - a2.hp / a2.max || a1.id - a2.id)[0]; a.hp = Math.min(a.max, a.hp + d.heal); B.fx.push({ k: u.k, line: '#4caf50', p: u.p, x: u.x, p2: a.p, x2: a.x, l: u.lane, t: 0.25 }); }
         u.atkT = d.rate; u.act = 0.2;
       }
     } else if (d.haste) {
-      stop = nd <= d.range || castleGap <= d.range;
-      // バードも弱く攻撃する(いちばん近い相手、いなければ城)
+      stop = nd <= d.range || obGap <= d.range;
+      // バードも弱く攻撃する(いちばん近い相手、いなければ城・中継所)
       if (d.dmg && u.atkT <= 0) {
         const inR = foes.filter(([v, g]) => g <= d.range).sort((a1, a2) => a1[1] - a2[1] || a1[0].id - a2[0].id);
-        if (inR.length) { hurt(inR[0][0], d.dmg * power[s], s); B.fx.push({ k: u.k, line: '#c9a6ff', p: u.p, x: u.x, p2: inR[0][0].p, x2: inR[0][0].x, l: u.lane, t: 0.3 }); u.atkT = d.rate; u.act = 0.2; }
-        else if (castleGap <= d.range) { B.castle[o] = Math.max(0, B.castle[o] - d.dmg * power[s]); u.atkT = d.rate; u.act = 0.2; }
-      }
-    } else if (d.slow) {
-      stop = nd <= d.range || castleGap <= d.range;
-      const inR = foes.filter(([v, g]) => g <= d.range);
-      if (inR.length && u.atkT <= 0) {
-        inR.forEach(([v]) => { v.slowT = 1.5; v.slowP = d.slow; hurt(v, d.dmg, s); });
-        B.fx.push({ ring: '#7cc8ff', p: u.p, x: u.x, r: d.range, l: u.lane, t: 0.3 });
-        u.atkT = d.rate; u.act = 0.2;
+        if (inR.length) { hurt(inR[0][0], d.dmg, s); B.fx.push({ k: u.k, line: '#c9a6ff', p: u.p, x: u.x, p2: inR[0][0].p, x2: inR[0][0].x, l: u.lane, t: 0.3 }); u.atkT = d.rate; u.act = 0.2; }
+        else if (obGap <= d.range) { hitObstacle(ob, d.dmg, s); u.atkT = d.rate; u.act = 0.2; }
       }
     } else {
-      // アタッカー・タンク・CPU軍: 射程に入った相手(または城)を攻撃
+      // アタッカー・タンク・CPU軍: 射程に入った相手(または城・中継所)を攻撃
       const inR = foes.filter(([v, g]) => g <= d.range);
-      const castleIn = castleGap <= d.range;
-      stop = inR.length > 0 || castleIn;
+      const obIn = obGap <= d.range;
+      stop = inR.length > 0 || obIn;
       if (stop && u.atkT <= 0) {
-        let tgt = null, dmg = d.dmg * power[s];
+        let tgt = null, dmg = d.dmg;
         if (d.crit && B.rng() < d.crit) { dmg *= 2; B.fx.push({ txt: '!!', p: u.p, x: u.x, l: u.lane, t: 0.5 }); }
         const slowIt = v => { if (d.slowOnHit) { v.slowT = 1.5; v.slowP = d.slowOnHit; } };
-        if (d.sniper) tgt = castleIn ? 'castle' : inR.sort((a, b) => b[0].hp - a[0].hp || a[0].id - b[0].id)[0][0];
-        else tgt = inR.length ? inR.sort((a, b) => a[1] - b[1] || a[0].id - b[0].id)[0][0] : 'castle';
-        if (d.pierce && tgt !== 'castle') {
+        if (d.sniper) tgt = obIn ? 'ob' : inR.sort((a, b) => b[0].hp - a[0].hp || a[0].id - b[0].id)[0][0];
+        else tgt = inR.length ? inR.sort((a, b) => a[1] - b[1] || a[0].id - b[0].id)[0][0] : 'ob';
+        if (d.pierce && tgt !== 'ob') {
           const ts = inR.slice(0, d.pierce).map(a => a[0]);   // inR は近い順にならんでいる
           for (const v of ts) { hurt(v, dmg, s); slowIt(v); if (v.d.reflect) hurt(u, dmg * v.d.reflect, o); }
           B.fx.push({ k: u.k, line: '#fff', p: u.p, x: u.x, p2: ts[ts.length - 1].p, x2: ts[ts.length - 1].x, l: u.lane, t: 0.18 });
-        } else if (tgt === 'castle') {
-          B.castle[o] = Math.max(0, B.castle[o] - dmg);
-          B.fx.push({ k: u.k, line: d.range > 8 ? '#ffd166' : '#fff', p: u.p, x: u.x, p2: homeP(o, u.lane), x2: u.x * 0.3, l: u.lane, t: d.range > 8 ? 0.3 : 0.15 });
+        } else if (tgt === 'ob') {
+          hitObstacle(ob, dmg, s);
+          B.fx.push({ k: u.k, line: d.range > 8 ? '#ffd166' : '#fff', p: u.p, x: u.x, p2: ob.p, x2: u.x * 0.3, l: u.lane, t: d.range > 8 ? 0.3 : 0.15 });
         } else {
           if (d.vsTank && tgt.max >= TANK_HP) dmg *= d.vsTank;   // シノビ: HP の多い敵に強い
           hurt(tgt, dmg, s); slowIt(tgt);
@@ -273,44 +316,34 @@ function sim() {
         u.atkT = d.rate; u.act = 0.2;
       }
     }
-    if (u.act > 0) u.act -= dt;
-    // 進む(相手の体を通りぬけない・城の前で止まる)
-    if (!stop && nd > 2 && castleGap > 2) {
+    // 進む(相手の体を通りぬけない・城や中継所の前で止まる)
+    if (!stop && nd > 2 && obGap > 2) {
       u.p += dir * d.spd * slowF * hasteMove * wMove * dt;
-      u.p = clampP(u.p, u.lane);
+      if (ob) u.p = (ob.p - u.p) * dir < 2 ? ob.p - dir * 2 : u.p;   // 中継所・城を通りすぎない
+      u.p = clampP(u.p);
     }
   }
   B.units = B.units.filter(u => u.hp > 0);
   for (const f of B.fx) f.t -= dt;
   B.fx = B.fx.filter(f => f.t > 0);
 
-  if (B.castle[0] <= 0 || B.castle[1] <= 0) B.over = B.castle[1] <= 0 && B.castle[0] > 0 ? 'win' : B.castle[0] <= 0 && B.castle[1] > 0 ? 'lose' : 'draw';
-  else if (B.t >= TIME_LIMIT) B.over = B.castle[0] > B.castle[1] ? 'win' : B.castle[0] < B.castle[1] ? 'lose' : 'draw';
-}
-
-/* 道のまん中の旗: 範囲にいるキャラが多いほうへかたむき、端まで行ったらその陣営のもの */
-function flagStep(dt) {
-  for (let l = 0; l < B.lanes; l++) {
-    const f = B.flags[l]; let n0 = 0, n1 = 0;
-    for (const u of B.units) if (u.hp > 0 && u.lane === l && !u.d.coin && !u.d.repair && !u.wall && Math.abs(u.p - FLAG.at) <= FLAG.zone) { if (u.side === 0) n0++; else n1++; }
-    if (n0 !== n1) f.prog = Math.max(-1, Math.min(1, f.prog + Math.sign(n0 - n1) * dt / FLAG.capture));
-    const was = f.own;
-    if (f.prog >= 1) f.own = 0; else if (f.prog <= -1) f.own = 1;
-    else if (f.own === 0 && f.prog <= 0) f.own = -1; else if (f.own === 1 && f.prog >= 0) f.own = -1;
-    if (f.own !== was && f.own >= 0) { B.fx.push({ flagGet: f.own, perk: f.perk, l, t: 0.8 }); if (f.perk === 'gauge') flagBlast(f.own, l); }
+  // 勝ち負け: 相手の城を2つ落としたら勝ち。5分たったら、落とした城の数 → 残った城の HP の合計
+  const f0 = fallenN(0), f1 = fallenN(1);
+  if (f0 >= WIN_FALL || f1 >= WIN_FALL) B.over = f1 >= WIN_FALL && f0 < WIN_FALL ? 'win' : f0 >= WIN_FALL && f1 < WIN_FALL ? 'lose' : 'draw';
+  else if (B.t >= TIME_LIMIT) {
+    const c0 = castleSum(0), c1 = castleSum(1);
+    B.over = f1 > f0 ? 'win' : f0 > f1 ? 'lose' : c0 > c1 ? 'win' : c0 < c1 ? 'lose' : 'draw';
   }
-}
-
-/* 一撃の旗: 取った瞬間、旗のまわりの敵に城の一撃(ゲージは使わない) */
-function flagBlast(side, l) {
-  for (const u of B.units) if (u.side !== side && u.hp > 0 && u.lane === l && Math.abs(u.p - FLAG.at) <= PERK.blastReach) {
-    hurt(u, PERK.blastDmg, side);
-    u.p = clampP(u.p + DIR[side] * STRIKE.push, l);   // 旗から相手の城のほうへ押し返す
-  }
-  B.fx.push({ blast: side, l, t: 0.6 });
 }
 
 /* ---------- CPU(ひとりで練習) ---------- */
+/* 三つ城の CPU(2026-12-03): CPU は side 1。
+   かんたん = 道はでたらめ、中継所は気にしない / ふつう = 中継所は取りに行く。守りと攻めの切りかえは単純 /
+   むずかしい・たつや = 中継所を相手の少ないほうから取る・城や中継所を守る(城を1つ落とされたら全力で守る)・
+   いちばん落としやすい城をねらう(1つ落としたら、曲がった道の先の真ん中の城か、もう1つの横の城)・取られた中継所は相手が弱いときだけ取り返す */
+/* キャラが実際に向かっている道と場所(曲がった道にいるキャラは、真ん中の道の入る所にいるとみなす) */
+const effLane = u => (u.dg !== null ? 1 : u.lane);
+const effP = u => (u.dg !== null ? joinP(u.side) : u.p);
 /* CPU の呪文(v=27)。smart = かしこい頭(むずかしい・たつや)。使ったら true
    雷: その道の敵(戦うキャラ)の HP が多いとき / 氷: 城に近い敵が多い道 / 追い風: 味方が多く、前に出ているとき */
 function cpuSpell(smart) {
@@ -320,16 +353,16 @@ function cpuSpell(smart) {
   if (k === 'wind') {
     if (B.wind[1] > 0) return false;   // まだ効いている
     let n = 0, front = 0;
-    for (const u of B.units) if (u.side === 1 && u.hp > 0 && !u.wall && !isPassive(u.d)) { n++; if (fromHome(1, u.p, u.lane) >= 40) front++; }
+    for (const u of B.units) if (u.side === 1 && u.hp > 0 && !u.wall && !isPassive(u.d)) { n++; if (fromHome(1, effP(u)) >= 40) front++; }
     return n >= (smart ? 4 : 5) && front >= 2 ? cast(1, 0) : false;
   }
   let best = -1, bv = 0;
   for (let l = 0; l < B.lanes; l++) {
     let v = 0;
     for (const u of B.units) {
-      if (u.side !== 0 || u.lane !== l || u.hp <= 0 || u.wall || isPassive(u.d)) continue;
+      if (u.side !== 0 || u.lane !== l || u.dg !== null || u.hp <= 0 || u.wall || isPassive(u.d)) continue;
       if (k === 'bolt') v += Math.min(u.hp, S.dmg);
-      else if (!(u.iceT > 0) && !(u.iceG > 0)) v += uVal(u) * (fromHome(1, u.p, l) <= 25 || B.units.some(w => w.side === 1 && w.lane === l && !w.wall && !isPassive(w.d) && Math.abs(w.p - u.p) <= 10) ? 1 : 0.2);   // 味方とぶつかっている敵・城の前の敵
+      else if (!(u.iceT > 0) && !(u.iceG > 0)) v += uVal(u) * (fromHome(1, u.p) <= 25 || Math.abs(u.p - RELAY.at) <= 8 && isSideLane(l) || B.units.some(w => w.side === 1 && w.lane === l && w.dg === null && !w.wall && !isPassive(w.d) && Math.abs(w.p - u.p) <= 10) ? 1 : 0.2);   // 味方とぶつかっている敵・城や中継所の前の敵
     }
     if (v > bv) { bv = v; best = l; }
   }
@@ -348,6 +381,19 @@ function cpuDeck(rng) {
   if (!out.some(k => UNITS[k].role === 'atk' || UNITS[k].role === 'tank')) out[3] = 'sword';
   return out;
 }
+/* 城の一撃を撃つ道(使えるとき)。cond(道, 届く範囲の敵の HP 合計, 数, 城のすぐ前にいるか) が true の道のうち、いちばん効く道 */
+function cpuStrike(cond) {
+  if (B.gauge[1] < STRIKE.charge) return;
+  let best = -1, bv = 0;
+  for (let l = 0; l < B.lanes; l++) {
+    if (!castleUp(1, l)) continue;
+    let hp = 0, n = 0, atCastle = false;
+    for (const u of B.units) if (u.side === 0 && u.lane === l && u.dg === null && u.hp > 0 && !u.wall && fromHome(1, u.p) <= STRIKE.reach) { hp += Math.min(u.hp, STRIKE.dmg); n++; if (fromHome(1, u.p) <= 8) atCastle = true; }
+    const v = hp + (atCastle ? 300 : 0);
+    if (cond(l, hp, n, atCastle) && v > bv) { bv = v; best = l; }
+  }
+  if (best >= 0) strike(1, best);
+}
 /* 役割ごとの出しやすさ。戦わないキャラは、出ていないときだけ */
 const AI_WEIGHT = { atk: 30, tank: 24, heal: 14, sup: 12 };
 function cpuPick() {
@@ -365,6 +411,7 @@ function cpuPick() {
 }
 /* 押されているときに急いで出す: いちばん安い、戦うキャラ */
 const cpuCheap = () => B.pl[1].deck.filter(k => UNITS[k].role === 'atk' || UNITS[k].role === 'tank').sort((a, b) => UNITS[a].cost - UNITS[b].cost)[0];
+/* ふつうの CPU */
 function cpuThink(dt) {
   if (B.ai.easy) return cpuThinkEasy(dt);
   if (AI_SMART[B.ai.mode]) return cpuThinkSmart(dt, AI_SMART[B.ai.mode]);
@@ -373,16 +420,10 @@ function cpuThink(dt) {
   if (B.t < CPU_WAIT) return;
   A.think = 0.5;
   // 城のまわりに相手が来たら、城の一撃
-  if (B.gauge[1] >= STRIKE.charge) {
-    for (let l = 0; l < B.lanes; l++) {
-      const close = B.units.filter(u => u.side === 0 && u.lane === l && fromHome(1, u.p, l) <= STRIKE.reach);
-      const closeHp = close.reduce((a, u) => a + u.hp, 0);
-      if (close.length >= 3 || closeHp >= 900 || B.castle[1] < CASTLE_HP * 0.35 && close.length) { strike(1, l); break; }
-    }
-  }
+  cpuStrike((l, hp, n) => n >= 3 || hp >= 900 || B.castle[1][l] < B.castleMax[1] * 0.35 && n);
   if (cpuSpell(false)) return;
   // 押されていたら、安いのを急いで出す
-  const danger = B.units.some(u => u.side === 0 && fromHome(1, u.p, u.lane) <= 30);
+  const danger = B.units.some(u => u.side === 0 && castleUp(1, effLane(u)) && fromHome(1, effP(u)) <= 30);
   const cheap = cpuCheap();
   if (danger && cheap && canSpawn(1, cheap) && B.rng() < 0.5) { spawn(1, cheap, cpuLane(true)); return; }
   if (!A.next || B.pl[1].cd[A.next] > 3) A.next = cpuPick();
@@ -394,42 +435,52 @@ function cpuThink(dt) {
   }
 }
 /* かんたんの CPU(やさしい頭): 1.5秒ごとに考える。出すキャラと道はランダム(ときどき出さない)。
-   押されても急がない。レベル上げしない。城の一撃は、相手が城のすぐ前(10)に来てから */
+   押されても急がない。レベル上げしない。中継所は気にしない。城の一撃は、相手が城のすぐ前(10)に来てから */
 function cpuThinkEasy(dt) {
   const A = B.ai;
   A.think -= dt; if (A.think > 0) return;
   if (B.t < CPU_WAIT) return;
   A.think = 1.5;
-  if (B.gauge[1] >= STRIKE.charge) for (let l = 0; l < B.lanes; l++) if (B.units.some(u => u.side === 0 && u.lane === l && fromHome(1, u.p, l) <= 10)) { strike(1, l); break; }
+  cpuStrike((l, hp, n) => B.units.some(u => u.side === 0 && u.lane === l && u.dg === null && fromHome(1, u.p) <= 10));
   if (canCast(1) && B.rng() < 0.12) { cast(1, Math.floor(B.rng() * B.lanes)); return; }   // 呪文はたまに、でたらめな道に
   const ks = B.pl[1].deck.filter(k => canSpawn(1, k) && !((UNITS[k].stats[0].coin || UNITS[k].stats[0].repair) && B.units.some(u => u.side === 1 && u.k === k)));
   if (ks.length && B.rng() < 0.7) spawn(1, ks[Math.floor(B.rng() * ks.length)], Math.floor(B.rng() * B.lanes));
 }
-/* むずかしい・たつや の CPU(かしこい頭。v=26)。o は AI_SMART の設定
+/* むずかしい・たつや の CPU(かしこい頭。v=26 → 三つ城)。o は AI_SMART の設定
    - 城の一撃: 届く範囲の敵の HP が多いとき・城がたたかれているときに、いちばん効く道へ
-   - 守る: 城に近づいた敵の強さより、その道の味方が弱ければ、その道に出す(壁がいなければタンク、いればアタッカー)
-   - 攻める: 1本の道(押す道)を決めて、壁 → うしろにアタッカー・回復 の順に重ねる
-   - レベル上げ: 決めた順番で、コインがあまったら(たつやは最初にナイトを Lv3 = パラディン) */
+   - 守る: 城(と中継所)に近づいた敵の強さより、その道の味方が弱ければ、その道に出す(壁がいなければタンク、いればアタッカー)。
+     城を1つ落とされたら、残りの城を強く守る
+   - 攻める: 道ごとに点数をつけて、押す道を決める(中継所を取る・落としやすい城・相手の守りが弱い)。壁 → うしろにアタッカー・回復 の順に重ねる
+   - レベル上げ: 決めた順番で、コインがあまったら(たつやは最初にナイトを Lv3 = パラディン)
+   設定: relay 中継所を取りに行く強さ / guard・lostGuard 守りの強さ(城を1つ落とされたあとは lostGuard) /
+   mStack マーチャントを何体まで重ねるか / turtle 相手のマーチャントがこの数いたら、戦うキャラを Lv3 にしてコインを turtleKeep までとっておく(0 = しない)。
+   たつやの mStack・turtle は、マーチャントを重ねるボット(stack)で決めた(勝たれる率 83% → 43%。ほかのボットは変わらず) */
 const AI_SMART = {
-  hard: { think: 0.4, reserve: 140, upFrom: 12, opening: false, push: false, strikeHp: 650, merchant: false },
-  oni:  { think: 0.2, reserve: 60,  upFrom: 0,  opening: true,  push: true,  strikeHp: 500, merchant: true },
+  hard: { think: 0.4, reserve: 140, upFrom: 12, opening: false, push: false, strikeHp: 650, merchant: false, relay: 1, guard: 1.15, lostGuard: 1.4, mStack: 1, turtle: 0 },
+  oni:  { think: 0.2, reserve: 60,  upFrom: 0,  opening: true,  push: true,  strikeHp: 500, merchant: true, relay: 1.3, guard: 1.2, lostGuard: 1.6, mStack: 4, turtle: 2, turtleKeep: 600 },
 };
 const LV_VAL = [1, 1.7, 2.6];
 const isPassive = d => !!(d.coin || d.repair);
 const uVal = u => (u.wall ? u.hp / 12 : u.d.cost / (u.d.squad || 1) * LV_VAL[u.lv - 1] * (0.35 + 0.65 * u.hp / u.max));
+/* 道 l のようす(CPU = side 1 から見て)。
+   foe: 敵の強さ、foeNear: 城に近い敵の強さ(城が落ちていれば 0)、front: いちばん近い敵の、城からの長さ
+   foeRelay: 自分の中継所をたたいている敵の強さ、myRelay: 中継所のそばの味方の強さ */
 function laneInfo(l) {
-  const I = { foe: 0, foeNear: 0, mine: 0, front: 999, myFront: -1, myTank: false, myFight: 0, foeN: 0 };
+  const I = { foe: 0, foeNear: 0, mine: 0, front: 999, myFront: -1, myTank: false, myFight: 0, foeN: 0, foeRelay: 0, myRelay: 0 };
+  const up = castleUp(1, l), R = B.relay[l];
   for (const u of B.units) {
-    if (u.lane !== l || u.hp <= 0) continue;
-    const h = fromHome(1, u.p, l);
+    if (effLane(u) !== l || u.hp <= 0) continue;
+    const h = fromHome(1, effP(u));
     if (u.side === 0) {
       if (isPassive(u.d) || u.wall) continue;
       const v = uVal(u); I.foe += v; I.foeN++;
-      if (h <= 45) I.foeNear += v * (1 + (45 - h) / 30);
-      I.front = Math.min(I.front, h);
+      if (up && h <= 45) I.foeNear += v * (1 + (45 - h) / 30);
+      if (up) I.front = Math.min(I.front, h);
+      if (R && R.own === 1 && u.dg === null && h >= 50 && h <= 62) I.foeRelay += v;
     } else {
       if (isPassive(u.d)) continue;
       I.mine += uVal(u);
+      if (R && h >= 38 && h <= 52) I.myRelay += uVal(u);
       if (!u.wall) { I.myFight++; I.myFront = Math.max(I.myFront, h); if (UNITS[u.k] && UNITS[u.k].role === 'tank') I.myTank = true; }
     }
   }
@@ -437,22 +488,35 @@ function laneInfo(l) {
 }
 /* CPU の4体(たつや): 強い組み合わせから(CPU_DECKS)。相手の4体は見ない */
 function cpuDeckOni(rng) { return CPU_DECKS[Math.floor(rng() * CPU_DECKS.length)].slice(); }
+/* 道 l に出したキャラが、最後にたたく相手の城(左右の道で相手の城が落ちていれば、曲がって真ん中) */
+const cpuTarget = l => (castleUp(0, l) ? l : isSideLane(l) && castleUp(0, 1) ? 1 : -1);
+/* 攻める道の点数(大きいほど、そこに出す) */
+function cpuLaneScore(l, I, o, A) {
+  const R = B.relay[l], tl = cpuTarget(l), took = fallenN(0);
+  if (tl < 0) return -1e9;   // たたく城がない
+  let sc = (I.mine - I.foe) * 0.8;
+  const hpF = B.castle[0][tl] / B.castleMax[0];
+  sc += (1 - hpF) * (took ? 420 : 260);                // 落としやすい城(1つ落としたら、とどめをねらう)
+  if (R && R.own !== 1) {
+    // 中継所を取る: はじめ(だれのものでもない)は大事。取られた中継所は、相手の守りが弱いときだけ取り返す
+    if (R.own === -1) sc += (B.t < 70 ? 200 : 120) * o.relay;
+    else sc += (I.foe < 250 ? 170 : -120) * o.relay;
+    sc -= R.hp * 0.12;
+    if (!castleUp(0, l)) sc -= 60;                     // 曲がった先(真ん中)へ行くにも、まず中継所
+  }
+  if (R && R.own === 1 && !castleUp(0, l)) sc += 80;   // 曲がった道で真ん中の城へ(近道)
+  if (took && tl === 1) sc += 40;
+  if (o.push && l === A.pushLane) sc += 150;
+  return sc;
+}
 function cpuThinkSmart(dt, o) {
   const A = B.ai, P = B.pl[1], deck = P.deck;
   A.think -= dt; if (A.think > 0) return;
   A.think = o.think;
   const L = Array.from({ length: B.lanes }, (_, l) => laneInfo(l));
+  const lost = fallenN(1);
   // 城の一撃
-  if (B.gauge[1] >= STRIKE.charge) {
-    let best = -1, bv = 0;
-    for (let l = 0; l < B.lanes; l++) {
-      let hp = 0, n = 0, atCastle = false;
-      for (const u of B.units) if (u.side === 0 && u.lane === l && u.hp > 0 && !u.wall && fromHome(1, u.p, l) <= STRIKE.reach) { hp += Math.min(u.hp, STRIKE.dmg); n++; if (fromHome(1, u.p, l) <= 8) atCastle = true; }
-      const v = hp + (atCastle ? 300 : 0);
-      if ((hp >= o.strikeHp || n >= 3 || atCastle && hp >= 250) && v > bv) { bv = v; best = l; }
-    }
-    if (best >= 0) strike(1, best);
-  }
+  cpuStrike((l, hp, n, atCastle) => hp >= o.strikeHp || n >= 3 || atCastle && hp >= 250);
   if (cpuSpell(true)) return;
   const fight = deck.filter(k => !isPassive(UNITS[k].stats[0]));
   const tanks = fight.filter(k => UNITS[k].role === 'tank');
@@ -468,30 +532,38 @@ function cpuThinkSmart(dt, o) {
     if (b.length && I.myFight >= 2) return b[0];
     return null;
   };
-  // 1) 守る: 城に近い敵が、その道の味方より強い
-  let dl = -1, dv = 0;
-  for (let l = 0; l < B.lanes; l++) { const I = L[l]; const need = I.foeNear * 1.15 - I.mine; if (I.front < 55 && need > dv) { dv = need; dl = l; } }
+  // 1) 守る: 城に近い敵が、その道の味方より強い(城を1つ落とされたら、強めに・早めに守る)。そのつぎに自分の中継所
+  const guard = lost ? o.lostGuard : o.guard, reach = lost ? 70 : 55;
+  let dl = -1, dv = 0, relayDef = false;
+  for (let l = 0; l < B.lanes; l++) { const I = L[l]; const need = I.foeNear * guard - I.mine; if (I.front < reach && need > dv) { dv = need; dl = l; } }
+  if (dl < 0 && !lost) for (let l = 0; l < B.lanes; l++) { const I = L[l]; const need = I.foeRelay * 0.9 - I.myRelay; if (I.foeRelay > 0 && B.relay[l].hp < RELAY.max * 0.8 && need > dv) { dv = need; dl = l; relayDef = true; } }
   if (dl >= 0) {
     const I = L[dl];
     let k = null;
-    if (!I.myTank && I.front < 40) k = strongest(tanks) || null;
+    if (!I.myTank && (I.front < 40 || relayDef)) k = strongest(tanks) || null;
     if (!k) k = I.foeN >= 3 ? (fight.filter(x => ok(x) && (UNITS[x].stats[lvOf(1, x) - 1].splash || UNITS[x].stats[lvOf(1, x) - 1].pierce))[0] || strongest(dps)) : strongest(dps);
     if (!k && I.myFight) k = support(I);
     if (!k) k = cheapest(fight);
     if (k) { spawn(1, k, dl); return; }
-    if (dv > 150) return;   // コインをためて守る
+    if (dv > 150 && !relayDef) return;   // コインをためて守る
   }
   // 2) 最初の作戦(たつや): ナイトがいれば、最初にパラディンまで上げる
   if (o.opening && deck.includes('knight') && lvOf(1, 'knight') < LV_MAX && B.t < 40) {
     if (levelUp(1, 'knight')) return;
     if (P.coin < upCost(1, 'knight') + 10 && !L.some(I => I.foe > 0 && I.front < 60)) return;
   }
-  // 3) マーチャント・エンジニア(安全なときだけ)
+  // 3) マーチャント・エンジニア(安全なときだけ。エンジニアは城がけずられているか、自分の中継所がある道へ)
   for (const k of deck) {
-    const d = defOf(1, k); if (!isPassive(d) || !ok(k) || B.units.some(u => u.owner === 1 && u.k === k)) continue;
-    if (d.repair && B.castle[1] < B.castleMax[1] * 0.9 || d.coin && o.merchant && B.t < 200 || B.t > 15) {
-      const safe = L.reduce((m, I, l) => (I.mine - I.foe > L[m].mine - L[m].foe ? l : m), 0);
-      if (L.every(I => I.front > 45)) { spawn(1, k, safe); return; }
+    const d = defOf(1, k); if (!isPassive(d) || !ok(k) || B.units.filter(u => u.owner === 1 && u.k === k).length >= (d.coin ? o.mStack || 1 : 1)) continue;
+    if (d.repair && B.castle[1].some(h => h > 0 && h < B.castleMax[1] * 0.9) || d.coin && o.merchant && B.t < 200 || B.t > 15) {
+      let safe = -1, sv = -Infinity;
+      for (let l = 0; l < B.lanes; l++) {
+        if (!castleUp(1, l)) continue;
+        const R = B.relay[l], c = B.castle[1][l];
+        const v = L[l].mine - L[l].foe + (d.repair ? (B.castleMax[1] - c) * 0.5 + (R && R.own === 1 ? 120 : 0) : 0);
+        if (v > sv) { sv = v; safe = l; }
+      }
+      if (safe >= 0 && L.every(I => I.front > 45)) { spawn(1, k, safe); return; }
     }
   }
   // 4) レベル上げ
@@ -499,11 +571,16 @@ function cpuThinkSmart(dt, o) {
     const order = deck.slice().sort((a, b) => upPrio(b) - upPrio(a));
     for (const k of order) if (lvOf(1, k) < LV_MAX && P.coin >= upCost(1, k) + o.reserve && upPrio(k) > 0) { if (levelUp(1, k)) return; }
   }
-  // 5) 攻める: 押す道を決める(たつや)。むずかしいは、いちばん押されていない道 + 旗
-  let pl = 0, ps = -Infinity;
+  // 5) 攻める
+  const foeEcon = B.units.filter(u => u.side === 0 && u.hp > 0 && isPassive(u.d)).length;
+  // 相手がマーチャントを重ねているとき(turtle): 戦うキャラを Lv3 まで上げて、コインを守りのためにとっておく(相手が一気に出してきたら、上の「守る」で使う)
+  if (o.turtle && foeEcon >= o.turtle) {
+    for (const k of fight.slice().sort((a, b) => upPrio(b) - upPrio(a))) if (lvOf(1, k) < LV_MAX && P.coin >= upCost(1, k) + 120) { if (levelUp(1, k)) return; }
+    if (P.coin < o.turtleKeep) return;
+  }
+  let pl = 1, ps = -Infinity;
   for (let l = 0; l < B.lanes; l++) {
-    const I = L[l], f = B.flags[l];
-    let sc = (I.mine - I.foe) * 0.8 + (f.own === 0 ? 120 : f.own === -1 ? 160 : 0) + (f.perk === 'coin' ? 60 : f.perk === 'power' ? 40 : 30) + (o.push && l === A.pushLane ? 150 : 0) + B.rng() * (o.push ? 40 : 200);
+    const sc = cpuLaneScore(l, L[l], o, A) + B.rng() * (o.push ? 40 : 120);
     if (sc > ps) { ps = sc; pl = l; }
   }
   A.pushLane = pl;
@@ -527,14 +604,18 @@ function upPrio(k) {
   if (k === 'sword' || k === 'lancer') p += 5;
   return p - (lv - 1) * 10;
 }
-/* CPU が出す道: 押されている道を守る。ほかは、相手が強い道(+ランダム) */
+/* ふつうの CPU が出す道: 押されている道(城が残っている道)を守る。ほかは、相手が強い道・取れていない中継所の道(+ランダム) */
 function cpuLane(defend) {
-  if (B.lanes === 1) return 0;
-  let best = 0, bs = -Infinity;
+  let best = 1, bs = -Infinity;
   for (let l = 0; l < B.lanes; l++) {
     let threat = 0, mine = 0;
-    for (const u of B.units) if (u.lane === l) { if (u.side === 0) threat += u.hp * (1 + (LANE - fromHome(1, u.p, l)) / LANE); else mine += u.hp; }
-    const sc = (defend ? threat * 2 : threat) - mine + (B.flags[l].own === 0 ? 500 : B.flags[l].own === -1 ? 200 : 0) + B.rng() * 400;
+    for (const u of B.units) {
+      const el = effLane(u);
+      if (u.side === 0) { if (el === l && castleUp(1, l)) threat += u.hp * (1 + (LANE - fromHome(1, effP(u))) / LANE); }
+      else if (u.lane === l) mine += u.hp;
+    }
+    const R = B.relay[l];
+    const sc = (defend ? threat * 2 : threat) - mine + (R && R.own !== 1 ? 350 : 0) + (cpuTarget(l) < 0 ? -1e6 : 0) + B.rng() * 400;
     if (sc > bs) { bs = sc; best = l; }
   }
   return best;
@@ -555,9 +636,9 @@ function home() {
     <div>${T('③ キャラは相手の城へ進み、ぶつかった敵と戦う')}</div>
     <div>${T('④ ゲージがたまったら「城の一撃」。道を1本選んで、城のまわりの敵を一気に攻撃')}</div>
     <div>${T('呪文はコインで何回でも使える(🌩️ 雷・❄️ 氷は道までドラッグ、🍃 追い風はタップ)')}</div>
-    <div>${T('⑤ 道のまん中の旗のまわりに、相手より多くキャラがいると旗が取れる。旗ごとに特典がある(💰 コインが多くたまる・⚡ 取った瞬間、旗のまわりの敵に城の一撃・⚔ 味方の攻撃が上がる)')}</div>
-    <div>${T('道が2本以上のときは、城が前にせり出した短い道がある')}</div>
-    <div>${T('⑥ 相手の城のHPを先に0にしたほうが勝ち(5分たったら、城のHPが多いほうの勝ち)')}</div>
+    <div>${T('⑤ 道は3本。城は左・真ん中・右の3つ。左右の道のまん中に中継所があり、HPを削りきると自分のものになる(コインが多くたまる・相手は通れない)')}</div>
+    <div>${T('中継所を取って、その先の相手の城を落とすと、道が曲がって相手の真ん中の城へ向かう')}</div>
+    <div>${T('⑥ 相手の城を2つ先に落としたほうが勝ち(5分たったら、落とした城の数 → 残った城のHPでくらべる)')}</div>
   </div>
   <button id="solo" class="wide">${T('ひとりで練習(CPU対戦)')}</button>
   ${window.NO_ONLINE ? `<button class="wide sub" disabled>${T('オンライン対戦は muddys-games.com で遊べます')}</button>` : `<button id="online" class="wide">${T('オンライン対戦(8人まで)')}</button>`}
@@ -592,7 +673,6 @@ function draft(online) {
       <span class="ic">${S.icon}</span><span class="nm">${T(S.name)}</span><span class="rl">💰${S.cost}</span><span class="ds">${T(S.desc)}</span>
     </button>`; }).join('');
   const lv = ['easy', 'normal', 'hard', 'oni'].map(l => `<button class="sub mini ${l === cpuLevel ? 'on' : ''}" data-lv="${l}">${T({ easy: 'かんたん', normal: 'ふつう', hard: 'むずかしい', oni: 'たつや' }[l])}</button>`).join('');
-  const ln = [1, 2, 3].map(n => `<button class="sub mini ${n === laneCount ? 'on' : ''}" data-ln="${n}">${T('{n}本', { n })}</button>`).join('');
   app.innerHTML = `
   <h1>${T('キャラを4体選ぶ')}</h1>
   <div class="dim">${T('選んだ4体だけを、試合で出撃できます({n}/4)', { n: picks.length })}</div>
@@ -600,8 +680,7 @@ function draft(online) {
   <h2 class="sph">${T('呪文を1つ選ぶ')}</h2>
   <div class="dim small">${T('コインで何回でも使える')}</div>
   <div class="sgrid">${sps}</div>
-  ${online ? `<div class="dim small">${online.note || ''}</div>` : `<div class="seg"><span class="dim small lb">${T('CPUの強さ')}</span>${lv}</div>
-  <div class="seg"><span class="dim small lb">${T('道の数')}</span>${ln}</div>`}
+  ${online ? `<div class="dim small">${online.note || ''}</div>` : `<div class="seg"><span class="dim small lb">${T('CPUの強さ')}</span>${lv}</div>`}
   <button id="go" class="wide" ${picks.length === 4 ? '' : 'disabled'}>${online ? T('これで決定') : T('出陣！')}</button>
   <button id="back" class="sub">${online ? T('部屋を出る') : T('もどる')}</button>`;
   app.querySelectorAll('.ucard').forEach(b => b.onclick = () => {
@@ -613,7 +692,6 @@ function draft(online) {
   });
   app.querySelectorAll('[data-sp]').forEach(b => b.onclick = () => { spell = b.dataset.sp; LS.set('br-spell', spell); const y = window.scrollY; draft(online); window.scrollTo(0, y); });
   app.querySelectorAll('[data-lv]').forEach(b => b.onclick = () => { cpuLevel = b.dataset.lv; LS.set('br-cpu', cpuLevel); const y = window.scrollY; draft(); window.scrollTo(0, y); });
-  app.querySelectorAll('[data-ln]').forEach(b => b.onclick = () => { laneCount = +b.dataset.ln; LS.set('br-lanes', laneCount); const y = window.scrollY; draft(); window.scrollTo(0, y); });
   $('go').onclick = () => { LS.set('br-picks', picks.join(',')); LS.set('br-spell', spell); if (online) online.done(picks.slice(), spell); else play(); };
   $('back').onclick = () => (online ? netLeave() : home());
 }
@@ -651,7 +729,7 @@ function play(opt) {
   ${spec ? `<div class="spec">${T('観戦中')}${opt && opt.specNote ? ' ・ ' + esc(opt.specNote) : ''}</div>` : ''}
   <div class="pal" ${spec ? 'hidden' : ''}>${deck.map(k => `<div class="slot"><button class="pb r-${UNITS[k].role}" data-k="${k}"><img src="${imgSrc(UNITS[k].stats[0].img)}" alt=""><span><b class="lvb">Lv1</b> ${UNITS[k].cost}</span><i class="cdv"></i></button><button class="up" data-up="${k}">⬆<small></small></button></div>`).join('')}${spec || !B.pl[ME].spell ? '' : `<div class="slot"><button class="pb sp" id="spb"><b class="sic">${SPELLS[B.pl[ME].spell].icon}</b><span>${SPELLS[B.pl[ME].spell].cost}</span><i class="wnd"></i></button></div>`}</div>
   <div class="row">
-    <div class="strikes" ${spec ? 'hidden' : ''}>${Array.from({ length: B.lanes }, (_, l) => `<button class="strike" data-sl="${l}"><i></i><span>${B.lanes === 1 ? T('城の一撃') : T('城の一撃') + ' ' + LANE_MARK[B.lanes][l]}</span></button>`).join('')}</div>
+    <div class="strikes" ${spec ? 'hidden' : ''}>${Array.from({ length: B.lanes }, (_, l) => `<button class="strike" data-sl="${l}"><i></i><span>${T('城の一撃') + ' ' + LANE_MARK[B.lanes][l]}</span></button>`).join('')}</div>
     ${B.online ? '' : `<button id="spd" class="sub mini">▶︎×1</button>
     <button id="pause" class="sub mini">⏸</button>`}
     <button id="quit" class="sub mini">✕</button>
@@ -704,7 +782,7 @@ function play(opt) {
     const after = UNITS[k].stats[lvOf(ME, k) - 1 + (B.online ? 1 : 0)];
     toast(after.name !== before.name ? T('{a} が {b} に進化！', { a: T(before.name), b: T(after.name) }) : T('{name} が Lv{n} に！', { name: T(after.name), n: lvOf(ME, k) + (B.online ? 1 : 0) }) + ' ' + T(after.desc));
   });
-  app.querySelectorAll('[data-sl]').forEach(b => b.onclick = () => { if (B.gauge[MS] < STRIKE.charge) { toast(T('ゲージがたまっていない')); return; } act('x', null, VL(+b.dataset.sl)); });
+  app.querySelectorAll('[data-sl]').forEach(b => b.onclick = () => { if (!castleUp(MS, VL(+b.dataset.sl))) { toast(T('落とされた城の道には撃てない')); return; } if (B.gauge[MS] < STRIKE.charge) { toast(T('ゲージがたまっていない')); return; } act('x', null, VL(+b.dataset.sl)); });
   if (!B.online) {
     $('spd').onclick = () => { B.speed = B.speed === 1 ? 2 : 1; $('spd').textContent = '▶︎×' + B.speed; };
     $('pause').onclick = () => { B.paused = !B.paused; $('pause').textContent = B.paused ? '▶︎' : '⏸'; };
@@ -767,7 +845,8 @@ function loop(now) {
   else if ($('intro') && !$('intro').hidden) $('intro').hidden = true;
   if (B.online) { if (!B.over && intro <= 0) netStep(dt); }
   else if (!B.paused && !B.over && intro <= 0) { acc += dt * B.speed; while (acc >= TICK) { sim(); acc -= TICK; if (B.over) break; } }
-  for (const f of B.fx) if (f.flagGet !== undefined && !f.told) { f.told = true; toast(f.flagGet === MS ? T({ coin: '旗を取った！ コインが多くたまる', gauge: '一撃の旗を取った！ 旗のまわりの敵に城の一撃', power: '力の旗を取った！ 味方の攻撃が上がる' }[f.perk || 'coin']) : T('旗を取られた…')); }
+  for (const f of B.fx) if (f.relayGet !== undefined && !f.told) { f.told = true; toast(f.relayGet === MS ? T('中継所を取った！ コインが多くたまる') : T('中継所を取られた…')); }
+  for (const f of B.fx) if (f.fall !== undefined && !f.told) { f.told = true; toast(f.fall === MS ? T('城を1つ落とされた…') : T('相手の城を1つ落とした！')); }
   for (const f of B.fx) if (f.spell && !f.told) { f.told = true; const nm = T(SPELLS[f.spell].name); toast(f.side === MS ? T('{name}！', { name: nm }) : T('相手の{name}！', { name: nm })); }
   for (const t of toasts) t.t -= dt;
   toasts = toasts.filter(t => t.t > 0);
@@ -778,9 +857,10 @@ function loop(now) {
 }
 
 function hud() {
-  const pc = (v, sd) => Math.max(0, v / B.castleMax[sd] * 100) + '%';
-  $('hb').style.width = pc(B.castle[MS], MS); $('hc').style.width = pc(B.castle[1 - MS], 1 - MS);
-  $('hbn').textContent = Math.ceil(B.castle[MS]); $('hcn').textContent = Math.ceil(B.castle[1 - MS]);
+  // 上と下のバー: 城3つの HP の合計。数字は、残っている城の数
+  const pc = sd => Math.max(0, castleSum(sd) / (B.castleMax[sd] * 3) * 100) + '%';
+  $('hb').style.width = pc(MS); $('hc').style.width = pc(1 - MS);
+  $('hbn').textContent = '🏰' + (3 - fallenN(MS)); $('hcn').textContent = '🏰' + (3 - fallenN(1 - MS));
   $('hm').textContent = ME < 0 ? '-' : Math.floor(B.pl[ME].coin);
   const left = Math.max(0, Math.ceil(TIME_LIMIT - B.t));
   $('ht').textContent = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
@@ -810,7 +890,7 @@ function hud() {
     b.querySelector('.wnd').style.width = (S.time && B.pl[ME].spell === 'wind' ? B.wind[MS] / S.time * 100 : 0) + '%';   // 追い風の残り
   }
   const g = B.gauge[MS] / STRIKE.charge;
-  app.querySelectorAll('[data-sl]').forEach(b => { b.querySelector('i').style.width = g * 100 + '%'; b.classList.toggle('ready', g >= 1); });
+  app.querySelectorAll('[data-sl]').forEach(b => { const up = castleUp(MS, VL(+b.dataset.sl)); b.disabled = !up; b.querySelector('i').style.width = (up ? g * 100 : 0) + '%'; b.classList.toggle('ready', up && g >= 1); });
   $('toasts').innerHTML = toasts.slice(-2).map(t => `<div class="toast">${esc(t.msg)}</div>`).join('');
 }
 
@@ -819,27 +899,31 @@ const TOP = () => H * 0.17, BOT = () => H * 0.9;
 const VP = p => (MS ? LANE - p : p);                 // 相手側から見ているときは上下が逆
 const VL = l => (MS && B ? B.lanes - 1 - l : l);     // 左右も逆(180度まわして見る)
 const Y = p => BOT() - (VP(p) / LANE) * (BOT() - TOP());
-const ROAD = () => W * (B.lanes === 1 ? 0.6 : B.lanes === 2 ? 0.38 : 0.28);
-const laneX = l => W * (l + 0.5) / B.lanes;
+/* 盤(f-board.png)の道に合わせる: 道1本 = 幅の 0.3(ふち込み)、道のあいだの緑 0.05、左右のはしの緑なし */
+const ROAD = () => W * 0.3;
+const laneX = l => W * (0.15 + l * 0.35);
 const X = (x, l) => laneX(VL(l || 0)) + (MS ? -x : x) * ROAD() * 0.33;
-const SPR = () => W * (B.lanes === 1 ? 0.27 : B.lanes === 2 ? 0.21 : 0.17);
+const SPR = () => W * 0.17;
+const uY = u => Y(u.dg !== null ? dgPos(u).p : u.p);   // キャラの画面のたて(曲がった道にいるときも)
 function draw() {
   ground();
-  // 道
+  // 曲がった道(中継所を持っていて、その道の相手の城を落としたとき)
+  for (const s of [0, 1]) for (const l of RELAY.lanes) if (B.relay[l].own === s && !castleUp(1 - s, l)) bendRoad(s, l);
+  // 出撃するとき、道を光らせる
   for (let l = 0; l < B.lanes; l++) {
     const rx = laneX(l) - ROAD() / 2;
     const hot = drag && drag.lane === l;
-    road(rx, ROAD());
     if (hot) { cx.fillStyle = 'rgba(255,240,200,.35)'; cx.fillRect(rx, 0, ROAD(), H); }
-    if (drag) { cx.strokeStyle = hot ? '#fff' : 'rgba(255,255,255,.5)'; cx.setLineDash(hot ? [] : [6, 6]); cx.lineWidth = hot ? 3 : 2; cx.strokeRect(rx + 2, 2, ROAD() - 4, H - 4); cx.setLineDash([]); }
+    if (drag) { cx.strokeStyle = hot ? '#fff' : 'rgba(120,80,40,.5)'; cx.setLineDash(hot ? [] : [6, 6]); cx.lineWidth = hot ? 3 : 2; cx.strokeRect(rx + 2, 2, ROAD() - 4, H - 4); cx.setLineDash([]); }
   }
-  // 城の一撃が届く範囲(ゲージがたまっているとき)
-  if (B.gauge[MS] >= STRIKE.charge) { cx.fillStyle = 'rgba(255,215,0,.16)'; for (let l = 0; l < B.lanes; l++) { const ry = Y(MS ? LANE - cutOf(l) - STRIKE.reach : cutOf(l) + STRIKE.reach); cx.fillRect(laneX(VL(l)) - ROAD() / 2, ry, ROAD(), H - ry); } }
-  for (let l = 0; l < B.lanes; l++) flagDraw(l);
-  for (let l = 0; l < B.lanes; l++) if (cutOf(l)) { bastion(l, 1 - MS, 1); bastion(l, MS, 0); }   // せり出した城(先にかいて、城の旗を見せる)
-  castle(Y(homeP(1 - MS)), 1); castle(Y(homeP(MS)), 0);
+  // 城の一撃が届く範囲(ゲージがたまっているとき。城が残っている道だけ)
+  if (B.gauge[MS] >= STRIKE.charge) { cx.fillStyle = 'rgba(255,215,0,.16)'; for (let l = 0; l < B.lanes; l++) { if (!castleUp(MS, l)) continue; const ry = Y(MS ? LANE - STRIKE.reach : STRIKE.reach); cx.fillRect(laneX(VL(l)) - ROAD() / 2, ry, ROAD(), H - ry); } }
+  // 城と中継所(HP のバーは、キャラのあとにかく)
+  const bars = [];
+  for (let l = 0; l < B.lanes; l++) { castleDraw(1 - MS, l, bars); castleDraw(MS, l, bars); }
+  for (const l of RELAY.lanes) relayDraw(l, bars);
   // キャラ(奥=上から順に)
-  const us = B.units.slice().sort((a, b) => Y(a.p) - Y(b.p) || a.id - b.id);
+  const us = B.units.slice().sort((a, b) => uY(a) - uY(b) || a.id - b.id);
   const now = performance.now() / 1000, vdt = Math.min(0.1, now - (VIZ.t || now)); VIZ.t = now;
   // 斬りあとは、キャラより先にかく(キャラのうしろに見える)
   if (SLASH_UNDER) for (const f of B.fx) if (f.line && fxKind(f) === 'slash') fxLine(f);
@@ -866,9 +950,14 @@ function draw() {
     if (f.ring) { cx.strokeStyle = f.ring; cx.lineWidth = 2; cx.beginPath(); const r = (f.r ? f.r / LANE * (BOT() - TOP()) : W * 0.06); cx.ellipse(X(f.x, f.l), Y(f.p), Math.min(r, ROAD() * 0.5), r, 0, 0, 7); cx.stroke(); }
     if (f.txt) { cx.fillStyle = '#ffe066'; cx.font = `bold ${Math.round(SPR() * 0.22)}px sans-serif`; cx.textAlign = 'center'; cx.fillText(f.txt, X(f.x, f.l), Y(f.p) - SPR() * 0.35 - (0.5 - f.t) * 20); }
     if (f.boom) { cx.fillStyle = '#fff3'; cx.beginPath(); cx.arc(X(f.x, f.l), Y(f.p), SPR() * 0.25 * (1.4 - f.t), 0, 7); cx.fill(); }
-    if (f.blast !== undefined) {
-      const y0 = Y(FLAG.at - PERK.blastReach), y1 = Y(FLAG.at + PERK.blastReach);
-      cx.fillStyle = 'rgba(255,200,40,.5)'; cx.fillRect(laneX(VL(f.l)) - ROAD() / 2, Math.min(y0, y1), ROAD(), Math.abs(y1 - y0));
+    if (f.relayGet !== undefined) {   // 中継所を取った: 光の輪
+      cx.strokeStyle = f.relayGet === MS ? '#3fa9f5' : '#e74c3c'; cx.lineWidth = 4;
+      cx.beginPath(); cx.arc(laneX(VL(f.l)), Y(RELAY.at), ROAD() * (0.9 - f.t * 0.6), 0, 7); cx.stroke();
+    }
+    if (f.fall !== undefined) {   // 城が落ちた: ほこり
+      const fy = f.fall === MS ? BOT() + CH() * 0.5 : TOP() - CH() * 0.5;
+      cx.fillStyle = 'rgba(200,200,200,.6)';
+      for (let i = 0; i < 5; i++) { cx.beginPath(); cx.arc(laneX(VL(f.l)) + (i - 2) * ROAD() * 0.2, fy - (1.2 - f.t) * 10 * (i % 2 + 1), ROAD() * 0.12 * (1.4 - f.t), 0, 7); cx.fill(); }
     }
     if (f.spell) {   // 呪文の光
       const S = SPELLS[f.spell];
@@ -885,11 +974,12 @@ function draw() {
       if (S) { cx.font = `${Math.round(SPR() * 0.5)}px sans-serif`; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText(S.icon, f.l >= 0 ? laneX(VL(f.l)) : W / 2, H / 2); cx.textBaseline = 'alphabetic'; }
     }
     if (f.strike !== undefined) {
-      const s = f.strike, y0 = Y(homeP(s, f.l)), y1 = Y(s === 0 ? cutOf(f.l) + STRIKE.reach : LANE - cutOf(f.l) - STRIKE.reach);
+      const s = f.strike, y0 = Y(homeP(s)), y1 = Y(s === 0 ? STRIKE.reach : LANE - STRIKE.reach);
       cx.fillStyle = 'rgba(255,200,40,.5)'; cx.fillRect(laneX(VL(f.l)) - ROAD() / 2, Math.min(y0, y1), ROAD(), Math.abs(y1 - y0));
     }
     cx.globalAlpha = 1;
   }
+  for (const b of bars) bigBar(...b);
 }
 /* ---------- キャラの絵と動き(見た目だけ。戦場の計算には使わない) ----------
    - 自分のキャラは後ろ向き(img + '-b')、相手のキャラは前向き。後ろ向きの絵がないキャラは前向きのまま
@@ -918,21 +1008,22 @@ function unitDraw(u, vdt) {
   let w = SPR() * (u.d.size || 1), h = w * 100 / 176;
   if (tall) { h = SPR() * UNIT_H * (u.d.size || 1); w = h * im.naturalWidth / im.naturalHeight; }
   let v = VIZ.m.get(u.id);
-  if (!v) { v = { lp: u.p, ph: Math.random() * 6, mv: 0 }; VIZ.m.set(u.id, v); }
-  const moving = Math.abs(u.p - v.lp) > 1e-4; v.lp = u.p;
+  if (!v) { v = { lp: u.p + (u.dg || 0), ph: Math.random() * 6, mv: 0 }; VIZ.m.set(u.id, v); }
+  const pk = u.p + (u.dg || 0), moving = Math.abs(pk - v.lp) > 1e-4; v.lp = pk;
   v.mv = Math.max(0, Math.min(1, v.mv + (moving ? vdt * 8 : -vdt * 8)));   // 歩いている度合い(なめらかに)
   if (moving) v.ph += vdt * 13;
   const fwd = mine ? -1 : 1;   // 画面での前(自分は上へ進む)
   const atk = u.act > 0 ? Math.sin(Math.PI * (1 - u.act / 0.2)) : 0;   // 攻撃: 0 → 1 → 0
   const hit = u.hitT > 0 ? u.hitT / 0.12 : 0;
   const bob = tall ? -Math.abs(Math.sin(v.ph)) * h * 0.07 * v.mv : 0;
-  const x = X(u.x, u.lane);
-  const y = Y(u.p) + bob + fwd * atk * h * 0.16 - fwd * hit * h * 0.05;
+  let x = X(u.x, u.lane), gy = Y(u.p);
+  if (u.dg !== null) { const q = dgPos(u); x = x * (1 - q.q) + X(u.x, 1) * q.q; gy = Y(q.p); }   // 曲がった道
+  const y = gy + bob + fwd * atk * h * 0.16 - fwd * hit * h * 0.05;
   const rot = tall ? Math.sin(v.ph) * 0.07 * v.mv + (mine ? 1 : -1) * atk * 0.12 : 0;
   // 足もとの影: 自分は青、相手は赤
   cx.fillStyle = mine ? 'rgba(40,130,230,.55)' : 'rgba(220,40,40,.55)';
   cx.beginPath();
-  if (tall) cx.ellipse(x, Y(u.p) + h * 0.46, w * 0.42 * (1 - 0.15 * Math.abs(Math.sin(v.ph)) * v.mv), h * 0.08, 0, 0, 7);
+  if (tall) cx.ellipse(x, gy + h * 0.46, w * 0.42 * (1 - 0.15 * Math.abs(Math.sin(v.ph)) * v.mv), h * 0.08, 0, 0, 7);
   else cx.ellipse(x - w * 0.08, y + h * 0.42, w * 0.26, h * 0.13, 0, 0, 7);
   cx.fill();
   if (u.slowT > 0) { cx.fillStyle = 'rgba(124,200,255,.35)'; cx.beginPath(); cx.ellipse(x, y, w * 0.3, h * 0.45, 0, 0, 7); cx.fill(); }
@@ -1026,24 +1117,6 @@ function slash(x1, y1, x2, y2, k, s) {
   cx.restore();
 }
 const LANE_MARK = { 2: ['◀', '▶'], 3: ['◀', '▲', '▶'] };
-const FLAG_COL = { '-1': '#f2efe6', 0: '#3fa9f5', 1: '#e74c3c' };
-function flagDraw(l) {
-  const f = B.flags[l], x = laneX(VL(l)), y = Y(FLAG.at), s = SPR(), prog = MS ? -f.prog : f.prog;
-  // 取り合う範囲
-  cx.fillStyle = 'rgba(255,255,255,.08)'; cx.fillRect(x - ROAD() / 2, Y(FLAG.at + FLAG.zone), ROAD(), Y(FLAG.at - FLAG.zone) - Y(FLAG.at + FLAG.zone));
-  // 旗ざお と 旗
-  const px = x + ROAD() * 0.42, top = y - s * 0.55;
-  cx.strokeStyle = '#4a3a2a'; cx.lineWidth = 2; cx.beginPath(); cx.moveTo(px, y + s * 0.1); cx.lineTo(px, top); cx.stroke();
-  cx.fillStyle = FLAG_COL[f.own < 0 ? -1 : f.own === MS ? 0 : 1]; cx.strokeStyle = 'rgba(0,0,0,.45)'; cx.lineWidth = 1;
-  cx.beginPath(); cx.moveTo(px, top); cx.lineTo(px - s * 0.38, top + s * 0.13); cx.lineTo(px, top + s * 0.26); cx.closePath(); cx.fill(); cx.stroke();
-  // 旗の特典のしるし
-  cx.font = `${Math.round(s * 0.2)}px sans-serif`; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText(PERK_ICON[f.perk] || '', px - s * 0.2, top + s * 0.4); cx.textBaseline = 'alphabetic';
-  // どちらにかたむいているか(青 = 自分、赤 = 相手)
-  const w = ROAD() * 0.5, bx = x - w / 2, by = y + s * 0.16;
-  cx.fillStyle = 'rgba(0,0,0,.4)'; cx.fillRect(bx, by, w, 4);
-  if (prog > 0) { cx.fillStyle = '#3fa9f5'; cx.fillRect(x, by, w / 2 * prog, 4); }
-  if (prog < 0) { cx.fillStyle = '#e74c3c'; cx.fillRect(x + w / 2 * prog, by, -w / 2 * prog, 4); }
-}
 /* バリケード(木の柵)。絵は使わず、キャンバスでかく */
 function fence(u) {
   const w = ROAD() * 0.8, h = SPR() * 0.3, x = laneX(VL(u.lane)), y = Y(u.p);
@@ -1059,114 +1132,112 @@ function fence(u) {
   cx.globalAlpha = 1;
   bar(x, y - h * 0.55 - 6, u.hp / u.max, u.side !== MS ? '#e74c3c' : '#3fa9f5', w * 0.6);
 }
-/* ---------- 地面と城の絵(v=19〜。Gemini の絵を切り分けたもの) ---------- */
-const FIELD_IMG = ['f-grass', 'f-road', 'f-tower-b', 'f-tower-r', 'f-wall-b', 'f-wall-r', 'f-brick-b', 'f-brick-r'];
-const PROPS = ['tree1', 'tree2', 'rock1', 'rock2', 'rock3', 'flower1', 'flower2', 'flower3', 'flower4', 'stump1', 'stump2', 'bush1', 'bush2', 'bush3'].map(k => 'f-' + k);
-FIELD_IMG.concat(PROPS).forEach(img);
-const ready = im => im.complete && im.naturalWidth > 0;
-const PAT = {};
-/* くり返しのもよう。tile = 1枚の幅(画面の px)、ox・oy = もようの始まり */
-function pat(key, tile, ox = 0, oy = 0) {
+/* ---------- 盤と城の絵(三つ城、2026-12-03) ----------
+   盤 f-board.png(おもちゃの盤。道3本がかいてある)を画面いっぱいに。城は積み木の城壁 f-wall-b/r(自分 = 青、相手 = 赤)を道の幅に切って、真ん中に旗 f-flag-b/r。
+   落ちた城はくずれた積み木 f-rubble.png(灰色)。中継所は城壁を小さくした台 + 旗(だれのものでもない = 灰色の台・白い旗) */
+const FIELD_IMG = ['f-board', 'f-wall-b', 'f-wall-r', 'f-flag-b', 'f-flag-r', 'f-rubble'];
+FIELD_IMG.forEach(img);
+const isCanvas = im => typeof HTMLCanvasElement !== 'undefined' && im instanceof HTMLCanvasElement;
+const ready = im => !!im && (isCanvas(im) || (im.complete && im.naturalWidth > 0));
+const iw = im => im.naturalWidth || im.width, ih = im => im.naturalHeight || im.height;
+/* 灰色の城壁・白い旗(だれのものでもない中継所)。青い絵から色をぬいて作る */
+const TINT = {};
+function tinted(key, mode) {
+  const id = key + ':' + mode;
+  if (TINT[id]) return TINT[id];
   const im = img(key);
   if (!ready(im)) return null;
-  const p = PAT[key] || (PAT[key] = cx.createPattern(im, 'repeat'));
-  const k = tile / im.naturalWidth;
-  p.setTransform(new DOMMatrix([k, 0, 0, k, ox, oy]));
-  return p;
+  const c = document.createElement('canvas'); c.width = iw(im); c.height = ih(im);
+  const g = c.getContext('2d'); g.drawImage(im, 0, 0);
+  const d = g.getImageData(0, 0, c.width, c.height), p = d.data;
+  for (let i = 0; i < p.length; i += 4) {
+    const r = p[i], gg = p[i + 1], b = p[i + 2], l = 0.3 * r + 0.59 * gg + 0.11 * b;
+    if (mode === 'gray') { const v = Math.min(255, l * 1.08 + 6); p[i] = p[i + 1] = p[i + 2] = v; }
+    else if (b > r + 25) { const v = Math.min(255, 175 + l * 0.45); p[i] = p[i + 1] = p[i + 2] = v; }   // 青い布だけ白く
+  }
+  g.putImageData(d, 0, 0);
+  return (TINT[id] = c);
 }
-/* 草地 + 飾り(道とかぶらない、すき間にだけ。並びは道の本数で決まる) */
-let propsKey = '', propsList = [];
+const BOARD_COL = { dark: '#452818', rail: '#a87a58', cream: '#f8ecd6' };
 function ground() {
-  const g = pat('f-grass', Math.max(48, W * 0.18));
-  cx.fillStyle = g || '#6a8f5a'; cx.fillRect(0, 0, W, H);
-  const key = W + 'x' + H + 'x' + B.lanes;
-  if (key !== propsKey) { propsKey = key; propsList = makeProps(); }
-  for (const p of propsList) {
-    const im = img(p.k);
-    if (!ready(im)) continue;
-    const w = p.w, h = w * im.naturalHeight / im.naturalWidth;
-    cx.drawImage(im, p.x - w / 2, p.y - h, w, h);
-  }
+  const im = img('f-board');
+  if (ready(im)) { cx.drawImage(im, 0, 0, W, H); return; }
+  cx.fillStyle = '#93b58c'; cx.fillRect(0, 0, W, H);
+  cx.fillStyle = BOARD_COL.cream; for (let l = 0; l < 3; l++) cx.fillRect(laneX(l) - ROAD() / 2, 0, ROAD(), H);
 }
-function makeProps() {
-  const rng = makeRng(777 + B.lanes), out = [];
-  const gaps = [];   // 道と道のすき間(画面の左右のはしも)
-  let prev = 0;
-  for (let l = 0; l < B.lanes; l++) { const a = laneX(l) - ROAD() / 2; gaps.push([prev, a]); prev = a + ROAD(); }
-  gaps.push([prev, W]);
-  for (const [a, b] of gaps) {
-    const gw = b - a;
-    const big = gw > W * 0.12;     // 道1本のときの左右(広い)
-    const w0 = big ? Math.min(W * 0.12, gw * 0.7) : Math.max(W * 0.06, gw + ROAD() * 0.12);
-    const n = Math.round((BOT() - TOP()) / (w0 * (big ? 1.5 : 2.2)));
-    for (let i = 0; i < n; i++) {
-      if (!big && rng() < 0.35) continue;
-      const pool = big ? PROPS : PROPS.filter(k => /flower|bush|rock/.test(k));
-      const k = pool[Math.floor(rng() * pool.length)];
-      const w = w0 * (/tree/.test(k) ? 1.15 : /flower|bush/.test(k) ? 0.75 : 0.85) * (0.85 + rng() * 0.3);
-      const x = big ? a + w / 2 + rng() * Math.max(0, gw - w) : (a + b) / 2 + (rng() - 0.5) * gw * 0.3;
-      const y = TOP() + w * 0.8 + (i + 0.2 + rng() * 0.6) * ((BOT() - TOP() - w * 1.6) / n);
-      out.push({ k, x, y, w });
-    }
-  }
-  return out.sort((p, q) => p.y - q.y);
+/* 曲がった道: 陣営 s の中継所(道 l)から、相手の真ん中の城の手前(joinP)で真ん中の道に入る。盤と同じクリーム色 + 茶色のふち。
+   2本の道の中では、はみ出したふちをクリーム色でかきなおして、1本につなげる */
+function bendRoad(s, l) {
+  const x1 = laneX(VL(l)), y1 = Y(RELAY.at), x2 = laneX(1), y2 = Y(joinP(s));
+  const ex = x2 + (x2 - x1) * 0.06, ey = y2 + (y2 - y1) * 0.06;
+  const seg = w => { cx.lineWidth = w; cx.beginPath(); cx.moveTo(x1, y1); cx.lineTo(ex, ey); cx.stroke(); };
+  cx.save(); cx.lineCap = 'butt';
+  cx.strokeStyle = BOARD_COL.dark; seg(ROAD());
+  cx.strokeStyle = BOARD_COL.rail; seg(ROAD() * 0.93);
+  cx.strokeStyle = BOARD_COL.dark; seg(ROAD() * 0.81);
+  cx.strokeStyle = BOARD_COL.cream; seg(ROAD() * 0.76);
+  cx.beginPath();
+  for (const ln of [VL(l), 1]) cx.rect(laneX(ln) - ROAD() * 0.38, 0, ROAD() * 0.76, H);
+  cx.clip();
+  // はしの切り口の線が残らないように、少し長くかく(道の中だけなので、はみ出しても見えない)
+  const ux = (ex - x1) / Math.hypot(ex - x1, ey - y1), uy = (ey - y1) / Math.hypot(ex - x1, ey - y1), m = ROAD();
+  cx.lineWidth = ROAD() * 1.1; cx.beginPath(); cx.moveTo(x1 - ux * m, y1 - uy * m); cx.lineTo(ex + ux * m, ey + uy * m); cx.stroke();
+  cx.restore();
 }
-/* 土の道: 道の太さに合わせて、たてにしきつめる */
-function road(rx, w) {
-  const im = img('f-road');
-  if (!ready(im)) { cx.fillStyle = '#c9a66b'; cx.fillRect(rx, 0, w, H); return; }
-  for (let y = 0; y < H; y += w) cx.drawImage(im, rx, y, w, w);
-  cx.fillStyle = 'rgba(255,235,200,.14)'; cx.fillRect(rx, 0, w, H);   // 少し明るく(キャラを見やすく)
-  cx.fillStyle = 'rgba(0,0,0,.18)'; cx.fillRect(rx, 0, 2, H); cx.fillRect(rx + w - 2, 0, 2, H);
-}
-/* 城壁を横にならべる(x から w のはばで。top = 上のはし、h = 高さ) */
+/* 城壁を横にならべる(x から w のはばで。top = 上のはし、h = 高さ)。c: 'b' 青 / 'r' 赤 / 'g' 灰色 */
 function wallStrip(c, x, top, w, h) {
-  const im = img('f-wall-' + c);
-  if (!ready(im)) { cx.fillStyle = c === 'r' ? '#5a1e1e' : '#3d4f6b'; cx.fillRect(x, top, w, h); return; }
-  const tw = h * im.naturalWidth / im.naturalHeight;
-  for (let i = 0; i * tw < w; i++) {
+  const im = c === 'g' ? tinted('f-wall-b', 'gray') : img('f-wall-' + c);
+  if (!ready(im)) { cx.fillStyle = c === 'r' ? '#c0605a' : c === 'g' ? '#aaa' : '#6aa0c8'; cx.fillRect(x, top, w, h); return; }
+  const tw = h * iw(im) / ih(im);
+  for (let i = 0; i * tw < w - 0.5; i++) {
     const dw = Math.min(tw, w - i * tw);
-    cx.drawImage(im, 0, 0, im.naturalWidth * dw / tw, im.naturalHeight, x + i * tw, top, dw, h);
+    cx.drawImage(im, 0, 0, iw(im) * dw / tw, ih(im), x + i * tw, top, dw, h);
   }
 }
-/* せり出した城(短い道): その道の幅だけ、城の正面が前に出る。本体の城壁はそこだけ切り、先っぽまでレンガで埋めて、先っぽに城壁と門の塔 */
-const FORT_W = () => ROAD() * 0.95;
-const castleTop = (y, side) => (side ? y - H * 0.07 * 1.05 : y - H * 0.07 * 0.05);
-function bastion(l, sd, look) {
-  const c = look ? 'r' : 'b', x = laneX(VL(l)), h = H * 0.07, ww = FORT_W();
-  const ct = castleTop(Y(homeP(sd)), look), y1 = Y(homeP(sd, l));
-  // 本体の城壁があった所から、先っぽまで
-  const a = look ? ct : y1, b = look ? y1 : ct + h;
-  const p = pat('f-brick-' + c, h * 0.6, x - ww / 2, a);
-  cx.fillStyle = p || (look ? '#5a1e1e' : '#3d4f6b');
-  cx.fillRect(x - ww / 2, a, ww, b - a);
-  cx.fillStyle = 'rgba(0,0,0,.85)'; cx.fillRect(x - ww / 2 - 1.5, a, 1.5, b - a); cx.fillRect(x + ww / 2, a, 1.5, b - a);
-  // 先っぽの城壁と門の塔(凸凹が相手のほうを向く)
-  const wh = h * 0.8, wtop = look ? y1 - wh : y1 - wh * 0.2;
-  wallStrip(c, x - ww / 2, wtop, ww, wh);
-  const im = img('f-tower-' + c);
-  if (ready(im)) {
-    const th = h * 1.5, tw = th * im.naturalWidth / im.naturalHeight;
-    cx.drawImage(im, x - tw / 2, wtop + wh - th, tw, th);
+function flagAt(c, x, bottom, fh) {
+  const im = c === 'g' ? tinted('f-flag-b', 'white') : img('f-flag-' + c);
+  if (!ready(im)) return;
+  const fw = fh * iw(im) / ih(im);
+  cx.drawImage(im, x - fw / 2, bottom - fh, fw, fh);
+}
+/* 城の大きさ: 幅は道より少し広く(積み木3つ)、旗の高さは城壁の 0.8 */
+const CW = () => ROAD() * 1.08, CH = () => ROAD() * 0.36;
+/* 陣営 s の、道 l の城。見ている人の城は下(青)、相手の城は上(赤)。前(道のほう)が TOP・BOT */
+function castleDraw(s, l, bars) {
+  const look = s !== MS, c = look ? 'r' : 'b', x = laneX(VL(l)), w = CW(), h = CH(), fh = h * 0.8;
+  const top = look ? TOP() - h : BOT();
+  if (castleUp(s, l)) {
+    wallStrip(c, x - w / 2, top, w, h);
+    flagAt(c, x, top + h * 0.06, fh);
+    // HP のバー: 相手の城は旗の上、自分の城は城の下
+    bars.push([x, look ? top - fh - BAR_H() - 1 : top + h + 2, w * 0.82, B.castle[s][l] / B.castleMax[s], look ? '#e74c3c' : '#3fa9f5', Math.ceil(B.castle[s][l])]);
+  } else {
+    // くずれた積み木(高さは城壁の 0.85。真ん中を城の幅に切る)
+    const im = img('f-rubble'), rh = h * 0.85;
+    if (ready(im)) { const k = rh / ih(im), sw = Math.min(iw(im), w / k); cx.drawImage(im, (iw(im) - sw) / 2, 0, sw, ih(im), x - sw * k / 2, top + h - rh, sw * k, rh); }
   }
 }
-function castle(y, side) {
-  const c = side ? 'r' : 'b';
-  const w = B.lanes === 1 ? W * 0.5 : W * 0.86, h = H * 0.07, x = W / 2 - w / 2, top = castleTop(y, side);
-  // 城壁。せり出した道のところは切る
-  const cuts = [];
-  for (let l = 0; l < B.lanes; l++) if (cutOf(l)) { const cx0 = laneX(VL(l)); cuts.push([cx0 - FORT_W() / 2, cx0 + FORT_W() / 2]); }
-  cuts.sort((p, q) => p[0] - q[0]);
-  let from = x;
-  for (const [a, b] of cuts) { if (a > from) wallStrip(c, from, top, Math.min(a, x + w) - from, h); from = Math.max(from, b); }
-  if (from < x + w) wallStrip(c, from, top, x + w - from, h);
-  // 真ん中に門の塔(下を城壁にそろえる)。真ん中の道がせり出しているときは、先っぽの塔があるので立てない
-  const mid = cuts.some(([a, b]) => a < W / 2 && W / 2 < b);
-  const im = img('f-tower-' + c);
-  if (ready(im) && !mid) {
-    const th = h * 1.75, tw = th * im.naturalWidth / im.naturalHeight;
-    cx.drawImage(im, W / 2 - tw / 2, top + h - th, tw, th);
-  }
+/* 中継所: 積み木の小さな台(道の幅の 0.62)+ 旗。HP のバーは、だれのものでもない = 台の真ん中、自分 = 台の下、相手 = 旗の上 */
+function relayDraw(l, bars) {
+  const R = B.relay[l], x = laneX(VL(l)), y = Y(RELAY.at), w = ROAD() * 0.62, h = w / 3, fh = h * 0.8;
+  const c = R.own < 0 ? 'g' : R.own === MS ? 'b' : 'r', top = y - h / 2;
+  wallStrip(c, x - w / 2, top, w, h);
+  flagAt(c, x, top + h * 0.06, fh);
+  const bw = ROAD() * 0.56, bh = BAR_H();
+  const by = R.own < 0 ? y - bh / 2 : R.own === MS ? top + h + 2 : top - fh - bh - 1;
+  bars.push([x, by, bw, R.hp / RELAY.max, c === 'g' ? '#c8c8c8' : c === 'b' ? '#3fa9f5' : '#e74c3c', Math.ceil(R.hp)]);
+}
+/* 太い HP のバー(黒いふち + 白い線 + 数字) */
+const BAR_H = () => Math.max(10, Math.round(W * 0.032));
+function bigBar(x, y, w, frac, col, num) {
+  const h = BAR_H(), px = Math.round(x - w / 2), py = Math.round(y);
+  cx.fillStyle = '#111'; cx.fillRect(px - 1, py - 1, w + 2, h + 2);
+  cx.fillStyle = '#fff'; cx.fillRect(px, py, w, h);
+  cx.fillStyle = '#3a3a3a'; cx.fillRect(px + 1, py + 1, w - 2, h - 2);
+  cx.fillStyle = col; cx.fillRect(px + 1, py + 1, (w - 2) * Math.max(0, Math.min(1, frac)), h - 2);
+  cx.font = `bold ${h - 1}px sans-serif`; cx.textAlign = 'center'; cx.textBaseline = 'middle';
+  cx.lineWidth = 2.5; cx.strokeStyle = '#000'; cx.strokeText(num, x, py + h / 2 + 0.5);
+  cx.fillStyle = '#fff'; cx.fillText(num, x, py + h / 2 + 0.5); cx.textBaseline = 'alphabetic';
 }
 function bar(x, y, p, col, w) {
   const h = 4, px = x - w / 2;
@@ -1179,7 +1250,7 @@ function bar(x, y, p, col, w) {
    文字は3つの言語で同じ。勝ちの名前: ひとりは YOU、オンラインは自分の名前(チーム戦はチームの名前)、観戦は勝った側の名前 */
 const OVER_SHOW = 2.5;
 function overWhy() {
-  return B.forfeit ? (ME >= 0 && B.pl[ME].out ? T('接続が切れていた') : T('相手がいなくなった')) : B.castle[1 - MS] <= 0 ? T('相手の城を落とした！') : B.castle[MS] <= 0 ? T('城を落とされた…') : T('時間切れ。城のHPでくらべた');
+  return B.forfeit ? (ME >= 0 && B.pl[ME].out ? T('接続が切れていた') : T('相手がいなくなった')) : fallenN(1 - MS) >= WIN_FALL ? T('相手の城を2つ落とした！') : fallenN(MS) >= WIN_FALL ? T('城を2つ落とされた…') : T('時間切れ。落とした城の数と、城のHPでくらべた');
 }
 function showOver() {
   const el = $('over'); if (!el) return end();
@@ -1215,7 +1286,7 @@ function end() {
   <h1 class="title">${esc(ttl)}</h1>
   <div class="card">
     ${spec ? '' : `<div>${why}</div>`}
-    <div class="dim">${esc(sideName(MS))} ${Math.ceil(B.castle[MS])} / ${esc(sideName(1 - MS))} ${Math.ceil(B.castle[1 - MS])}</div>
+    <div class="dim">${esc(sideName(MS))} 🏰${3 - fallenN(MS)}・${Math.ceil(castleSum(MS))} / ${esc(sideName(1 - MS))} 🏰${3 - fallenN(1 - MS)}・${Math.ceil(castleSum(1 - MS))}</div>
     <div class="dim">${T('時間 {m}分{s}秒・倒した敵 {k}', { m: Math.floor(s / 60), s: s % 60, k: B.kills[MS] })}</div>
     <div class="vsrow"><span class="dim small">${esc(sideName(MS))}</span><div class="team">${teamImgs(MS)}</div></div>
     <div class="vsrow"><span class="dim small">${esc(sideName(1 - MS))}</span><div class="team foe">${teamImgs(1 - MS)}</div></div>
@@ -1228,4 +1299,4 @@ function end() {
 }
 
 /* テスト用(ブラウザのコンソールから: __br.B など) */
-window.__br = { get B() { return B }, sim, spawn, strike, cast, setSpell(k) { spell = k }, newBattle, setPicks(p) { picks = p }, setCpu(l) { cpuLevel = l }, setLanes(n) { laneCount = n }, levelUp, play, get ME() { return ME }, get MS() { return MS } };
+window.__br = { get B() { return B }, sim, spawn, strike, cast, setSpell(k) { spell = k }, newBattle, setPicks(p) { picks = p }, setCpu(l) { cpuLevel = l }, setLanes(n) { }, levelUp, play, get ME() { return ME }, get MS() { return MS } };

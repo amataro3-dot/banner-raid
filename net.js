@@ -101,7 +101,7 @@ async function netEnter(code) {
     const rooms = NET.db.ref('br-rooms');
     if (code === null) {
       for (let i = 0; i < 20; i++) { code = String(1000 + Math.floor(Math.random() * 9000)); if (!(await rooms.child(code).get()).exists()) break; }
-      await rooms.child(code + '/meta').set({ state: 'lobby', mode: LS.get('br-mode') || 'floor', lanes: laneCount, round: 0, created: firebase.database.ServerValue.TIMESTAMP });
+      await rooms.child(code + '/meta').set({ state: 'lobby', mode: LS.get('br-mode') || 'floor', lanes: LANES, round: 0, created: firebase.database.ServerValue.TIMESTAMP });
     } else {
       const meta = (await rooms.child(code + '/meta').get()).val();
       if (!meta) { $('er').textContent = T('部屋がありません'); return; }
@@ -236,12 +236,11 @@ function netHostCheck() {
 
 /* ---------- 画面: 待ちあい ---------- */
 const MODE_NAME = { floor: 'フロア式', tour: 'トーナメント', team: 'チーム戦' };
-const MODE_NOTE = { floor: 'A〜Dのフロアに2人ずつ座ると、そろったフロアがいっせいに始まる(座らない人は観戦)', tour: '入っている人で、くじびきのトーナメント。負けた人は観戦', team: '青と赤に分かれて戦う。城・城の一撃・旗はチームで共有。コインと4体は1人ずつ' };
+const MODE_NOTE = { floor: 'A〜Dのフロアに2人ずつ座ると、そろったフロアがいっせいに始まる(座らない人は観戦)', tour: '入っている人で、くじびきのトーナメント。負けた人は観戦', team: '青と赤に分かれて戦う。城・城の一撃・中継所はチームで共有。コインと4体は1人ずつ' };
 function netLobby() {
   netScreen = 'lobby'; stopLoop(); guardRoom(true);
   const order = netOrder(), host = netIsHost(), m = NET.meta, mode = m.mode || 'floor', me = NET.players[NET.uid];
   const modes = Object.keys(MODE_NAME).map(k => `<button class="sub mini ${k === mode ? 'on' : ''}" data-md="${k}" ${host ? '' : 'disabled'}>${T(MODE_NAME[k])}</button>`).join('');
-  const ln = [1, 2, 3].map(n => `<button class="sub mini ${n === m.lanes ? 'on' : ''}" data-ln="${n}" ${host ? '' : 'disabled'}>${T('{n}本', { n })}</button>`).join('');
   const tag = id => `<span class="pl ${id === NET.uid ? 'me' : ''}">${id === order[0] ? '👑 ' : ''}${esc(pnameG(id))}</span>`;
   let body = '', ready = false;
   if (mode === 'floor') {
@@ -269,12 +268,10 @@ function netLobby() {
   <div class="dim small">${T(MODE_NOTE[mode])}</div>
   ${mode === 'tour' ? '' : `<div class="dim small">${T('入っている人')}: ${order.map(tag).join('')}</div>`}
   ${body}
-  <div class="seg"><span class="dim small">${T('道の数')}</span> ${ln}</div>
   ${host ? `<button id="st" class="wide" ${ready ? '' : 'disabled'}>${T('はじめる(キャラ選びへ)')}</button>` : `<div class="dim">${T('ホストが「はじめる」を押すのを待っています')}</div>`}
   <button id="lv" class="sub">${T('部屋を出る')}</button>`;
   if (host) {
     app.querySelectorAll('[data-md]').forEach(b => b.onclick = () => { LS.set('br-mode', b.dataset.md); NET.ref.child('meta/mode').set(b.dataset.md); });
-    app.querySelectorAll('[data-ln]').forEach(b => b.onclick = () => { laneCount = +b.dataset.ln; LS.set('br-lanes', laneCount); NET.ref.child('meta/lanes').set(laneCount); });
     $('st').onclick = netHostStart;
   }
   app.querySelectorAll('[data-seat]').forEach(b => b.onclick = () => NET.ref.child('players/' + NET.uid + '/seat').set(me.seat === b.dataset.seat ? null : b.dataset.seat));
@@ -284,7 +281,7 @@ function netLobby() {
 
 /* ホストが「はじめる」: 遊び方ごとに試合を作る */
 function netHostStart() {
-  const m = NET.meta, order = netOrder(), r = (m.round || 0) + 1, lanes = m.lanes || 2, mode = m.mode || 'floor';
+  const m = NET.meta, order = netOrder(), r = (m.round || 0) + 1, lanes = LANES, mode = m.mode || 'floor';
   const seed = () => Math.floor(Math.random() * 0x7fffffff) | 1;
   /* games・tour は、前の回のものを消して新しいものに入れかえるので、まるごと1つの値として書く。
      (本物の Firebase は、1回の update で「games: null」と「games/r1A」のような親と子を同時に書くとエラーになる。v=23 で直した) */
@@ -331,7 +328,7 @@ function netHostTick() {
   const alive = win.filter(Boolean);
   if (alive.length <= 1) { NET.ref.child('meta/champ').set(alive[0] || 'none'); return; }
   if (NET.tour[tr + 1]) return;
-  NET.ref.update(Object.assign({ ['tour/' + (tr + 1)]: win.join(',') }, netTourGames(m.round, tr + 1, win, m.lanes || 2)));
+  NET.ref.update(Object.assign({ ['tour/' + (tr + 1)]: win.join(',') }, netTourGames(m.round, tr + 1, win, LANES)));
 }
 /* 勝った陣営の人(引き分けは、試合の種で決める) */
 function netWinnerIds(g) {
@@ -347,7 +344,7 @@ function netPickScreen(gid) {
   netScreen = 'pick:' + gid;
   const g = NET.games[gid], sides = gameSides(g), mySide = sides[0].includes(NET.uid) ? 0 : 1;
   const foes = sides[1 - mySide].map(pname).join('・');
-  draft({ note: T('{label} ・ 相手: {foes} ・ 道は{n}本', { label: netLabel(g), foes, n: g.lanes }), done: (p, sp) => NET.ref.child('picks/' + gid + '/' + NET.uid).set(p.join(',') + '|' + sp) });
+  draft({ note: T('{label} ・ 相手: {foes}', { label: netLabel(g), foes }), done: (p, sp) => NET.ref.child('picks/' + gid + '/' + NET.uid).set(p.join(',') + '|' + sp) });
 }
 
 /* ---------- 試合の一覧(観戦・待つ人) ---------- */
@@ -390,7 +387,7 @@ function netStart(gid, watch) {
   netScreen = me < 0 ? 'watch' : 'play';
   // picks は「4体,…|呪文」(v=27)
   const players = slots.map(s => { const [dk, sp] = String(NET.picks[gid][s.id]).split('|'); return { side: s.side, deck: dk.split(',').filter(k => UNITS[k]).slice(0, 4), spell: SPELLS[sp] ? sp : null }; });
-  play({ me, view: me < 0 ? 0 : slots[me].side, seed: g.seed, lanes: g.lanes || 2, players, specNote: netLabel(g) });
+  play({ me, view: me < 0 ? 0 : slots[me].side, seed: g.seed, lanes: LANES, players, specNote: netLabel(g) });
   const cref = NET.ref.child('cmds/' + gid);
   cref.on('child_added', s => netGotCmd(s.val(), s.key));
   // いままでの操作を全部読んでから進める(読み直して戻ったとき・観戦のときは、最初から早送り)
@@ -533,7 +530,7 @@ function netGameOver() {
   NET.ref.child('games/' + NET.gid + '/result').set(B.over === 'win' ? 'w0' : B.over === 'lose' ? 'w1' : 'd');
 }
 /* ずれていないかの確かめ */
-const netSig = () => [B.castle.map(Math.round).join('/'), B.units.length, B.pl.map(P => Math.floor(P.coin)).join('/'), B.uid, B.wind.map(w => Math.round(w * 30)).join('/'), B.units.filter(u => u.iceT > 0).length].join(',');   // 追い風・氷も(v=27)
+const netSig = () => [B.castle.map(c => c.map(Math.round).join(':')).join('/'), B.relay.map(R => (R ? R.own + ':' + Math.round(R.hp) : '')).join('/'), B.units.filter(u => u.dg !== null).length, B.units.length, B.pl.map(P => Math.floor(P.coin)).join('/'), B.uid, B.wind.map(w => Math.round(w * 30)).join('/'), B.units.filter(u => u.iceT > 0).length].join(',');   // 追い風・氷も(v=27)
 function netHash() {
   const h = netSig(); NET.hashes[B.tick] = h;
   if (NET.me >= 0) NET.ref.child('hash/' + NET.gid + '/' + NET.me + '/' + B.tick).set(h);

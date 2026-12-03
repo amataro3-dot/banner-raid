@@ -6,32 +6,26 @@
    - レベルは試合中にコインで上げる。上げたあとに出すキャラから強くなる(もう出ているキャラはそのまま)。 */
 
 const LANE = 100;
-const CASTLE_HP = 2500;
+const LANES = 3;                // 道は3本だけ(三つ城。1本・2本はなし)
+const CASTLE_HP = 1000;         // 城1つの HP(三つ城: 1人3つ。チーム戦は × 人数)
+const WIN_FALL = 2;             // 相手の城をこの数だけ落としたら勝ち
 const START_COIN = 150;         // はじめのコイン(v=15: 250 → 150。CPU も同じ)
 const COIN_PER_SEC = 18;
 const COIN_MAX = 2000;
 const KILL_BONUS = 0.25;        // 敵を倒すと、その敵の値段 × これのコイン
-const TIME_LIMIT = 300;         // 5分。すぎたら城のHPが多いほうの勝ち
+const TIME_LIMIT = 300;         // 5分。すぎたら、落とした城の数 → 残った城の HP の合計 でくらべる
 const LV_MAX = 3;
 
-/* 城の一撃: たまるまでの秒数、届く範囲(自分の城から)、ダメージ、押し返す長さ。道を1本選んで撃つ(v=9〜) */
+/* 城の一撃: たまるまでの秒数、届く範囲(自分の城から)、ダメージ、押し返す長さ。道を1本選んで撃つ(v=9〜)。落ちた城の道には撃てない */
 const STRIKE = { charge: 30, reach: 25, dmg: 450, push: 8 };
 
-/* 道のまん中の旗(v=9〜): 場所、取り合う範囲(旗から前後)、取るのにかかる秒数、取っているあいだ1秒にふえるコイン
-   範囲の中にいるキャラ(戦わないキャラはのぞく)が多いほうへ、旗が少しずつかたむく */
-const FLAG = { at: 50, zone: 12, capture: 3, coin: 6 };
-
-/* 道の形と旗の特典(v=16〜)。道の数ごとに、左から順に書く(相手の画面では左右が逆に見える)。
-   cut: その道だけ、城が前にせり出す長さ(両方の城とも)。cut 10 なら道の長さは 80。
-   perk: 旗の特典。coin = コインが1秒に PERK.coin 多くたまる / gauge = 取った瞬間、旗のまわり(PERK.blastReach)の敵に
-         城の一撃(PERK.blastDmg ダメージ・押し返す。城のゲージは使わない) / power = その陣営のキャラみんなの攻撃が PERK.power ぶん上がる */
-const LANE_SET = {
-  1: [{ cut: 0, perk: 'coin' }],
-  2: [{ cut: 10, perk: 'coin' }, { cut: 0, perk: 'gauge' }],
-  3: [{ cut: 0, perk: 'gauge' }, { cut: 10, perk: 'coin' }, { cut: 0, perk: 'power' }],
-};
-const PERK = { coin: 3, blastDmg: 450, blastReach: 16, power: 0.15 };
-const PERK_ICON = { coin: '💰', gauge: '⚡', power: '⚔' };
+/* 中継所(三つ城): 左右の道(lanes)のまん中(at)にある。最初はだれのものでもない(HP max)。
+   HP を削りきった陣営のものになり、HP は taken から。自分のキャラが1回出撃したぶん通るたびに +pass(max まで)。
+   相手の中継所は通れない(壁)。持っているあいだ、その陣営のみんなのコインが1秒に coin 多くたまる(1つにつき) */
+const RELAY = { at: 50, max: 600, taken: 300, pass: 60, coin: 3, lanes: [0, 2] };
+/* 曲がる道: 中継所を持っていて、その道の相手の城を落としたら、中継所から斜めに相手の真ん中の城へ。
+   join = 真ん中の道に入る所(相手の城からの長さ)、len = 斜めの道の長さ */
+const BEND = { join: 28, len: 40 };
 
 /* role: atk アタッカー / tank タンク / heal ヒーラー / sup サポート
    up: [Lv2 にする値段, Lv3 にする値段]
@@ -39,7 +33,7 @@ const PERK_ICON = { coin: '💰', gauge: '⚡', power: '⚔' };
    sniper(城とHPの多い敵をねらう) / reflect(受けたダメージをはね返す割合) / regen(1秒に回復) / heal・healAll(回復)
    haste(まわりの攻撃を速く) / hasteMove(まわりの歩きを速く) / coin(1秒にふえるコイン) / repair(1秒に城を直す) / gauge(城の一撃が速くたまる割合) / stopAt(城からこの長さで止まる)
    squad(1回で何人出るか。値段は全員ぶん) / vsTank(HP が TANK_HP 以上の敵に、ダメージ × これ)
-   build(城が満タンなら旗の手前にバリケードを建てて、もどる) / cdCut(出ているあいだ、持ち主の出撃の待ち時間をこの割合だけ短く)
+   build(城が満タンなら中継所を直す。中継所がなければバリケードを建てる) / cdCut(出ているあいだ、持ち主の出撃の待ち時間をこの割合だけ短く)
    戦わないキャラ(coin・repair)は、前に味方がいるときだけ進む(v=14) */
 const UNITS = {
   sword: { role: 'atk', cost: 60, cd: 3, up: [60, 120], lv: [
@@ -79,7 +73,7 @@ const UNITS = {
     { img: 'merchant2', coin: 8, desc: '稼ぐコインが増える' },
     { img: 'merchant3', coin: 12, cdCut: 0.3, desc: 'さらに増える。出撃の待ち時間も短くなる' } ] },
   engineer: { role: 'sup', cost: 80, cd: 12, up: [80, 160], lv: [
-    { name: 'エンジニア', img: 'engineer', hp: 200, range: 0, spd: 3, repair: 12, stopAt: 6, build: true, desc: '戦わない。城が無事なら旗の手前にバリケードを建てて、もどる。城がけずられたら直す' },
+    { name: 'エンジニア', img: 'engineer', hp: 200, range: 0, spd: 3, repair: 12, stopAt: 6, build: true, desc: '戦わない。城がけずられたら直す。城が無事なら自分の中継所を直す。中継所がなければバリケードを建てる' },
     { img: 'engineer2', repair: 20, desc: '城を直す量が増える' },
     { img: 'engineer3', gauge: 0.5, desc: '城の一撃のゲージも速くたまる' } ] },
   /* v=27 で追加。進化はしない(強くなるだけ)。v=28: タイタン → ヴァイキング(もとのゴーレムの数値)。ゴーレムはもとのタイタンの数値 */
@@ -94,7 +88,7 @@ const UNITS = {
 };
 const UNIT_KEYS = Object.keys(UNITS);
 
-/* バリケード(v=14): エンジニアが旗の手前(旗から gap だけ自分の城より)に建てる。攻撃しない。敵だけを止める。1本の道に1つまで。旗の数には入らない */
+/* バリケード(v=14): エンジニアが道のまん中の手前(まん中から gap だけ自分の城より)に建てる。攻撃しない。敵だけを止める。1本の道に1つまで */
 const BARRICADE = { hp: 800, gap: 4 };
 const TANK_HP = 600;            // vsTank(シノビ)が「HP の多い敵」とみなす、最大HP
 
