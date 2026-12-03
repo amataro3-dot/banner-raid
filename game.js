@@ -4,7 +4,8 @@
      オンライン対戦では「何コマ目に・だれが・何を出したか」だけをやりとりして、2人のスマホで同じ計算をする予定。
    - 陣営: side 0 = 自分(下の城、道の 0)、side 1 = 相手(上の城、道の LANE)。
    - 三つ城(2026-12-03〜): 道は3本。城は1人3つ(左・真ん中・右。B.castle[陣営][道])。2つ落としたら勝ち。
-     左右の道のまん中に中継所(B.relay[道])。中継所を取って、その道の相手の城を落とすと、道が曲がって相手の真ん中の城へ(u.dg)。 */
+     左右の道のまん中に中継所(B.relay[道])。中継所を取って、その道の相手の城を落とすと、道が曲がって相手の真ん中の城へ(u.dg)。
+     相手の真ん中の城を落とすと、真ん中の道は横に曲がって、相手の左右の城のうち HP が少ないほうへ。 */
 
 const $ = id => document.getElementById(id);
 const app = $('app');
@@ -37,9 +38,19 @@ const isSideLane = l => l === 0 || l === 2;
 const castleUp = (s, l) => B.castle[s][l] > 0;
 const fallenN = s => B.castle[s].filter(h => h <= 0).length;           // 落とされた城の数
 const castleSum = s => B.castle[s].reduce((a, h) => a + Math.max(0, h), 0);
-const joinP = s => (s === 0 ? LANE - BEND.join : BEND.join);           // 曲がった道が、真ん中の道に入る所
-/* 曲がった道を歩いているキャラ(u.dg)の、見た目の場所(道の長さ p と、横の割合 q: 0 = もとの道、1 = 真ん中の道) */
-const dgPos = u => { const q = Math.min(1, u.dg / BEND.len); return { p: u.dgFrom + (joinP(u.side) - u.dgFrom) * q, q }; };
+const joinP = s => (s === 0 ? LANE - BEND.join : BEND.join);           // 左右の道から曲がった道が、真ん中の道に入る所(真ん中の道が横へ曲がる所も同じ)
+const sideJoinP = s => (s === 0 ? LANE - BEND.side : BEND.side);       // 真ん中の道から曲がった道が、横の道に入る所
+/* 曲がった道を歩いているキャラ(u.dg = 歩いた長さ)。u.dgFrom から、道 u.dgL の u.dgTo へ。
+   見た目の場所: 道の長さ p と、横の割合 q(0 = もとの道、1 = 行き先の道) */
+const dgPos = u => { const q = Math.min(1, u.dg / BEND.len); return { p: u.dgFrom + (u.dgTo - u.dgFrom) * q, q }; };
+/* 真ん中の道から曲がるとき、どちらの横の城へ行くか: 相手の左右の城のうち HP が少ないほう(同じなら、キャラが立っている側) */
+function midTurnLane(u) {
+  const o = 1 - u.side, a = castleUp(o, 0), b = castleUp(o, 2);
+  if (!a && !b) return -1;
+  if (a !== b) return a ? 0 : 2;
+  const h0 = B.castle[o][0], h2 = B.castle[o][2];
+  return h0 < h2 ? 0 : h2 < h0 ? 2 : u.x < 0 ? 0 : 2;
+}
 
 /* ---------- 対戦の状態 ---------- */
 let B = null;
@@ -59,7 +70,7 @@ function newBattle(seed, opt) {
   const size = [0, 1].map(sd => Math.max(1, pl.filter(p => p.side === sd).length));
   B = {
     tick: 0, t: 0, rng: makeRng(seed || 1), uid: 1, lanes, pl,
-    castleMax: size.map(n => CASTLE_HP * n), castle: size.map(n => [0, 1, 2].map(() => CASTLE_HP * n)), gauge: [0, 0],   // 城は陣営ごとに3つ(道ごと)
+    castleMax: size.map(n => [CASTLE_HP * n, CASTLE_MID_HP * n, CASTLE_HP * n]), castle: size.map(n => [0, 1, 2].map(() => CASTLE_HP * n)), gauge: [0, 0],   // 城は陣営ごとに3つ(道ごと)
     wind: [0, 0],   // 追い風の残り秒数(陣営ごと)
     relay: [0, 1, 2].map(l => (isSideLane(l) ? { own: -1, hp: RELAY.max } : null)),   // 中継所(左右の道だけ)。own: -1 だれのものでもない / 0 / 1
     cpu: !on, online: !!on,
@@ -215,7 +226,7 @@ function sim() {
     // 曲がった道を歩いている: だれとも戦わず、真ん中の道に入るまで歩く
     if (u.dg !== null) {
       u.dg += d.spd * slowF * wMove * dt;
-      if (u.dg >= BEND.len) { u.lane = 1; u.p = joinP(s); u.dg = null; }
+      if (u.dg >= BEND.len) { u.lane = u.dgL; u.p = u.dgTo; u.dg = null; }
       continue;
     }
     // 中継所を通りぬけた(自分の中継所の HP が +60。1回の出撃で1回)
@@ -223,8 +234,13 @@ function sim() {
     if (R && R.own === s && u.cnt && !u.passed && (u.p - RELAY.at) * dir >= 0) { u.passed = true; R.hp = Math.min(RELAY.max, R.hp + RELAY.pass); }
     // 左右の道で、その道の相手の城が落ちている: 中継所から先は、曲がって相手の真ん中の城へ
     if (isSideLane(u.lane) && !castleUp(o, u.lane) && !(d.coin || d.repair) && (!R || R.own === s || (u.p - RELAY.at) * dir > 0) && (u.p - RELAY.at) * dir >= -0.3) {
-      u.dg = 0; u.dgFrom = u.p;
+      u.dg = 0; u.dgFrom = u.p; u.dgL = 1; u.dgTo = joinP(s);
       continue;
+    }
+    // 真ん中の道で、相手の真ん中の城が落ちている: joinP から先は、横に曲がって HP が少ないほうの城へ
+    if (u.lane === 1 && !castleUp(o, 1) && !(d.coin || d.repair) && (u.p - joinP(s)) * dir >= -0.3) {
+      const tl = midTurnLane(u);
+      if (tl >= 0) { u.dg = 0; u.dgFrom = u.p; u.dgL = tl; u.dgTo = sideJoinP(s); continue; }
     }
 
     // 前にいる相手(前 = 自分の進む向き)。少しだけ重なっていても前とみなす。曲がった道にいる相手は数えない
@@ -248,8 +264,8 @@ function sim() {
       const me = fromHome(s, u.p);
       let goal = d.stopAt;
       if (d.build) {
-        const up = castleUp(s, u.lane), hurtC = up && B.castle[s][u.lane] < B.castleMax[s];
-        if (hurtC) B.castle[s][u.lane] = Math.min(B.castleMax[s], B.castle[s][u.lane] + d.repair * dt);
+        const up = castleUp(s, u.lane), hurtC = up && B.castle[s][u.lane] < B.castleMax[s][u.lane];
+        if (hurtC) B.castle[s][u.lane] = Math.min(B.castleMax[s][u.lane], B.castle[s][u.lane] + d.repair * dt);
         else if (R && R.own === s) {
           goal = fromHome(s, RELAY.at) - 3;
           if (me >= goal - 1.5 && R.hp < RELAY.max) { R.hp = Math.min(RELAY.max, R.hp + d.repair * dt); u.act = Math.max(u.act, 0.05); }
@@ -263,7 +279,7 @@ function sim() {
             u.back = true; goal = d.stopAt;
           }
         }
-      } else if (d.repair && castleUp(s, u.lane)) B.castle[s][u.lane] = Math.min(B.castleMax[s], B.castle[s][u.lane] + d.repair * dt);
+      } else if (d.repair && castleUp(s, u.lane)) B.castle[s][u.lane] = Math.min(B.castleMax[s][u.lane], B.castle[s][u.lane] + d.repair * dt);
       stop = true;   // 動きはここで決める(下の「進む」は使わない)
       const cover = live.some(a => a.side === s && a.lane === u.lane && a.hp > 0 && a.dg === null && !a.wall && !a.d.coin && !a.d.repair && fromHome(s, a.p) > me + 2);
       if (me < goal - 0.5 && (cover || goal > d.stopAt && me < goal - 0.5 && R && R.own === s && !foes.some(([v, g]) => g < 25)) && nd > 3 && obGap > 3) u.p += dir * d.spd * slowF * wMove * dt;
@@ -342,8 +358,8 @@ function sim() {
    むずかしい・たつや = 中継所を相手の少ないほうから取る・城や中継所を守る(城を1つ落とされたら全力で守る)・
    いちばん落としやすい城をねらう(1つ落としたら、曲がった道の先の真ん中の城か、もう1つの横の城)・取られた中継所は相手が弱いときだけ取り返す */
 /* キャラが実際に向かっている道と場所(曲がった道にいるキャラは、真ん中の道の入る所にいるとみなす) */
-const effLane = u => (u.dg !== null ? 1 : u.lane);
-const effP = u => (u.dg !== null ? joinP(u.side) : u.p);
+const effLane = u => (u.dg !== null ? u.dgL : u.lane);
+const effP = u => (u.dg !== null ? u.dgTo : u.p);
 /* CPU の呪文(v=27)。smart = かしこい頭(むずかしい・たつや)。使ったら true
    雷: その道の敵(戦うキャラ)の HP が多いとき / 氷: 城に近い敵が多い道 / 追い風: 味方が多く、前に出ているとき */
 function cpuSpell(smart) {
@@ -420,7 +436,7 @@ function cpuThink(dt) {
   if (B.t < CPU_WAIT) return;
   A.think = 0.5;
   // 城のまわりに相手が来たら、城の一撃
-  cpuStrike((l, hp, n) => n >= 3 || hp >= 900 || B.castle[1][l] < B.castleMax[1] * 0.35 && n);
+  cpuStrike((l, hp, n) => n >= 3 || hp >= 900 || B.castle[1][l] < B.castleMax[1][l] * 0.35 && n);
   if (cpuSpell(false)) return;
   // 押されていたら、安いのを急いで出す
   const danger = B.units.some(u => u.side === 0 && castleUp(1, effLane(u)) && fromHome(1, effP(u)) <= 30);
@@ -453,11 +469,12 @@ function cpuThinkEasy(dt) {
    - 攻める: 道ごとに点数をつけて、押す道を決める(中継所を取る・落としやすい城・相手の守りが弱い)。壁 → うしろにアタッカー・回復 の順に重ねる
    - レベル上げ: 決めた順番で、コインがあまったら(たつやは最初にナイトを Lv3 = パラディン)
    設定: relay 中継所を取りに行く強さ / guard・lostGuard 守りの強さ(城を1つ落とされたあとは lostGuard) /
+   midAtk 真ん中の道を攻める点数のおまけ(真ん中の城を落とすと、真ん中の道が横の城へ曲がって強いため。2026-12-04) /
    mStack マーチャントを何体まで重ねるか / turtle 相手のマーチャントがこの数いたら、戦うキャラを Lv3 にしてコインを turtleKeep までとっておく(0 = しない)。
    たつやの mStack・turtle は、マーチャントを重ねるボット(stack)で決めた(勝たれる率 83% → 43%。ほかのボットは変わらず) */
 const AI_SMART = {
-  hard: { think: 0.4, reserve: 140, upFrom: 12, opening: false, push: false, strikeHp: 650, merchant: false, relay: 1, guard: 1.15, lostGuard: 1.4, mStack: 1, turtle: 0 },
-  oni:  { think: 0.2, reserve: 60,  upFrom: 0,  opening: true,  push: true,  strikeHp: 500, merchant: true, relay: 1.3, guard: 1.2, lostGuard: 1.6, mStack: 4, turtle: 2, turtleKeep: 600 },
+  hard: { think: 0.4, reserve: 140, upFrom: 12, opening: false, push: false, strikeHp: 650, merchant: false, relay: 1, guard: 1.15, lostGuard: 1.4, mStack: 1, turtle: 0, midAtk: 150 },
+  oni:  { think: 0.2, reserve: 60,  upFrom: 0,  opening: true,  push: true,  strikeHp: 500, merchant: true, relay: 1.3, guard: 1.2, lostGuard: 1.6, mStack: 4, turtle: 2, turtleKeep: 600, midAtk: 150 },
 };
 const LV_VAL = [1, 1.7, 2.6];
 const isPassive = d => !!(d.coin || d.repair);
@@ -489,13 +506,19 @@ function laneInfo(l) {
 /* CPU の4体(たつや): 強い組み合わせから(CPU_DECKS)。相手の4体は見ない */
 function cpuDeckOni(rng) { return CPU_DECKS[Math.floor(rng() * CPU_DECKS.length)].slice(); }
 /* 道 l に出したキャラが、最後にたたく相手の城(左右の道で相手の城が落ちていれば、曲がって真ん中) */
-const cpuTarget = l => (castleUp(0, l) ? l : isSideLane(l) && castleUp(0, 1) ? 1 : -1);
+/* 真ん中の道で真ん中の城が落ちていたら、HP が少ないほうの横の城 */
+const cpuTarget = l => {
+  if (castleUp(0, l)) return l;
+  if (isSideLane(l)) return castleUp(0, 1) ? 1 : -1;
+  const a = [0, 2].filter(x => castleUp(0, x)).sort((x, y) => B.castle[0][x] - B.castle[0][y]);
+  return a.length ? a[0] : -1;
+};
 /* 攻める道の点数(大きいほど、そこに出す) */
 function cpuLaneScore(l, I, o, A) {
   const R = B.relay[l], tl = cpuTarget(l), took = fallenN(0);
   if (tl < 0) return -1e9;   // たたく城がない
   let sc = (I.mine - I.foe) * 0.8;
-  const hpF = B.castle[0][tl] / B.castleMax[0];
+  const hpF = B.castle[0][tl] / B.castleMax[0][tl];
   sc += (1 - hpF) * (took ? 420 : 260);                // 落としやすい城(1つ落としたら、とどめをねらう)
   if (R && R.own !== 1) {
     // 中継所を取る: はじめ(だれのものでもない)は大事。取られた中継所は、相手の守りが弱いときだけ取り返す
@@ -506,6 +529,7 @@ function cpuLaneScore(l, I, o, A) {
   }
   if (R && R.own === 1 && !castleUp(0, l)) sc += 80;   // 曲がった道で真ん中の城へ(近道)
   if (took && tl === 1) sc += 40;
+  if (l === 1 && castleUp(0, 1)) sc += o.midAtk;   // 真ん中の城を落とすと、真ん中の道が横の城へ曲がって強い
   if (o.push && l === A.pushLane) sc += 150;
   return sc;
 }
@@ -555,12 +579,12 @@ function cpuThinkSmart(dt, o) {
   // 3) マーチャント・エンジニア(安全なときだけ。エンジニアは城がけずられているか、自分の中継所がある道へ)
   for (const k of deck) {
     const d = defOf(1, k); if (!isPassive(d) || !ok(k) || B.units.filter(u => u.owner === 1 && u.k === k).length >= (d.coin ? o.mStack || 1 : 1)) continue;
-    if (d.repair && B.castle[1].some(h => h > 0 && h < B.castleMax[1] * 0.9) || d.coin && o.merchant && B.t < 200 || B.t > 15) {
+    if (d.repair && B.castle[1].some((h, l) => h > 0 && h < B.castleMax[1][l] * 0.9) || d.coin && o.merchant && B.t < 200 || B.t > 15) {
       let safe = -1, sv = -Infinity;
       for (let l = 0; l < B.lanes; l++) {
         if (!castleUp(1, l)) continue;
         const R = B.relay[l], c = B.castle[1][l];
-        const v = L[l].mine - L[l].foe + (d.repair ? (B.castleMax[1] - c) * 0.5 + (R && R.own === 1 ? 120 : 0) : 0);
+        const v = L[l].mine - L[l].foe + (d.repair ? (B.castleMax[1][l] - c) * 0.5 + (R && R.own === 1 ? 120 : 0) : 0);
         if (v > sv) { sv = v; safe = l; }
       }
       if (safe >= 0 && L.every(I => I.front > 45)) { spawn(1, k, safe); return; }
@@ -858,7 +882,7 @@ function loop(now) {
 
 function hud() {
   // 上と下のバー: 城3つの HP の合計。数字は、残っている城の数
-  const pc = sd => Math.max(0, castleSum(sd) / (B.castleMax[sd] * 3) * 100) + '%';
+  const pc = sd => Math.max(0, castleSum(sd) / B.castleMax[sd].reduce((a, v) => a + v, 0) * 100) + '%';
   $('hb').style.width = pc(MS); $('hc').style.width = pc(1 - MS);
   $('hbn').textContent = '🏰' + (3 - fallenN(MS)); $('hcn').textContent = '🏰' + (3 - fallenN(1 - MS));
   $('hm').textContent = ME < 0 ? '-' : Math.floor(B.pl[ME].coin);
@@ -909,7 +933,10 @@ const uY = u => Y(u.dg !== null ? dgPos(u).p : u.p);   // キャラの画面の�
 function draw() {
   ground();
   // 曲がった道(中継所を持っていて、その道の相手の城を落としたとき)
-  for (const s of [0, 1]) for (const l of RELAY.lanes) if (B.relay[l].own === s && !castleUp(1 - s, l)) bendRoad(s, l);
+  for (const s of [0, 1]) for (const l of RELAY.lanes) {
+    if (B.relay[l].own === s && !castleUp(1 - s, l)) bendRoad(l, RELAY.at, 1, joinP(s));            // 左右の道 → 真ん中の城
+    if (!castleUp(1 - s, 1) && castleUp(1 - s, l)) bendRoad(1, joinP(s), l, sideJoinP(s));         // 真ん中の道 → 横の城
+  }
   // 出撃するとき、道を光らせる
   for (let l = 0; l < B.lanes; l++) {
     const rx = laneX(l) - ROAD() / 2;
@@ -1018,7 +1045,7 @@ function unitDraw(u, vdt) {
   const hit = u.hitT > 0 ? u.hitT / 0.12 : 0;
   const bob = tall ? -Math.abs(Math.sin(v.ph)) * h * 0.07 * v.mv : 0;
   let x = X(u.x, u.lane), gy = Y(u.p);
-  if (u.dg !== null) { const q = dgPos(u); x = x * (1 - q.q) + X(u.x, 1) * q.q; gy = Y(q.p); }   // 曲がった道
+  if (u.dg !== null) { const q = dgPos(u); x = x * (1 - q.q) + X(u.x, u.dgL) * q.q; gy = Y(q.p); }   // 曲がった道
   const y = gy + bob + fwd * atk * h * 0.16 - fwd * hit * h * 0.05;
   const rot = tall ? Math.sin(v.ph) * 0.07 * v.mv + (mine ? 1 : -1) * atk * 0.12 : 0;
   // 足もとの影: 自分は青、相手は赤
@@ -1166,10 +1193,10 @@ function ground() {
   cx.fillStyle = '#93b58c'; cx.fillRect(0, 0, W, H);
   cx.fillStyle = BOARD_COL.cream; for (let l = 0; l < 3; l++) cx.fillRect(laneX(l) - ROAD() / 2, 0, ROAD(), H);
 }
-/* 曲がった道: 陣営 s の中継所(道 l)から、相手の真ん中の城の手前(joinP)で真ん中の道に入る。盤と同じクリーム色 + 茶色のふち。
+/* 曲がった道: 道 la の pa から、道 lb の pb へ(中継所 → 相手の真ん中の城の手前 / 真ん中の道 → 横の城の手前)。盤と同じクリーム色 + 茶色のふち。
    2本の道の中では、はみ出したふちをクリーム色でかきなおして、1本につなげる */
-function bendRoad(s, l) {
-  const x1 = laneX(VL(l)), y1 = Y(RELAY.at), x2 = laneX(1), y2 = Y(joinP(s));
+function bendRoad(la, pa, lb, pb) {
+  const x1 = laneX(VL(la)), y1 = Y(pa), x2 = laneX(VL(lb)), y2 = Y(pb);
   const ex = x2 + (x2 - x1) * 0.06, ey = y2 + (y2 - y1) * 0.06;
   const seg = w => { cx.lineWidth = w; cx.beginPath(); cx.moveTo(x1, y1); cx.lineTo(ex, ey); cx.stroke(); };
   cx.save(); cx.lineCap = 'butt';
@@ -1178,7 +1205,7 @@ function bendRoad(s, l) {
   cx.strokeStyle = BOARD_COL.dark; seg(ROAD() * 0.81);
   cx.strokeStyle = BOARD_COL.cream; seg(ROAD() * 0.76);
   cx.beginPath();
-  for (const ln of [VL(l), 1]) cx.rect(laneX(ln) - ROAD() * 0.38, 0, ROAD() * 0.76, H);
+  for (const ln of [VL(la), VL(lb)]) cx.rect(laneX(ln) - ROAD() * 0.38, 0, ROAD() * 0.76, H);
   cx.clip();
   // はしの切り口の線が残らないように、少し長くかく(道の中だけなので、はみ出しても見えない)
   const ux = (ex - x1) / Math.hypot(ex - x1, ey - y1), uy = (ey - y1) / Math.hypot(ex - x1, ey - y1), m = ROAD();
@@ -1211,7 +1238,7 @@ function castleDraw(s, l, bars) {
     wallStrip(c, x - w / 2, top, w, h);
     flagAt(c, x, top + h * 0.06, fh);
     // HP のバー: 相手の城は旗の上、自分の城は城の下
-    bars.push([x, look ? top - fh - BAR_H() - 1 : top + h + 2, w * 0.82, B.castle[s][l] / B.castleMax[s], look ? '#e74c3c' : '#3fa9f5', Math.ceil(B.castle[s][l])]);
+    bars.push([x, look ? top - fh - BAR_H() - 1 : top + h + 2, w * 0.82, B.castle[s][l] / B.castleMax[s][l], look ? '#e74c3c' : '#3fa9f5', Math.ceil(B.castle[s][l])]);
   } else {
     // くずれた積み木(高さは城壁の 0.85。真ん中を城の幅に切る)
     const im = img('f-rubble'), rh = h * 0.85;

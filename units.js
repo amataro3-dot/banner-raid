@@ -7,7 +7,8 @@
 
 const LANE = 100;
 const LANES = 3;                // 道は3本だけ(三つ城。1本・2本はなし)
-const CASTLE_HP = 1000;         // 城1つの HP(三つ城: 1人3つ。チーム戦は × 人数)
+const CASTLE_HP = 1000;         // 左右の城1つの HP(三つ城: 1人3つ。チーム戦は × 人数)
+const CASTLE_MID_HP = 1500;     // 真ん中の城の HP(こわれにくくした。2026-12-04)
 const WIN_FALL = 2;             // 相手の城をこの数だけ落としたら勝ち
 const START_COIN = 150;         // はじめのコイン(v=15: 250 → 150。CPU も同じ)
 const COIN_PER_SEC = 18;
@@ -24,8 +25,9 @@ const STRIKE = { charge: 30, reach: 25, dmg: 450, push: 8 };
    相手の中継所は通れない(壁)。持っているあいだ、その陣営のみんなのコインが1秒に coin 多くたまる(1つにつき) */
 const RELAY = { at: 50, max: 600, taken: 300, pass: 60, coin: 3, lanes: [0, 2] };
 /* 曲がる道: 中継所を持っていて、その道の相手の城を落としたら、中継所から斜めに相手の真ん中の城へ。
-   join = 真ん中の道に入る所(相手の城からの長さ)、len = 斜めの道の長さ */
-const BEND = { join: 28, len: 40 };
+   join = 真ん中の道に入る所(相手の城からの長さ)、len = 斜めの道の長さ。
+   相手の真ん中の城を落としたら、真ん中の道は join の所から横に曲がって、相手の左右の城のうち HP が少ないほうへ(side = 横の道に入る所。相手の城からの長さ) */
+const BEND = { join: 28, len: 40, side: 12 };
 
 /* role: atk アタッカー / tank タンク / heal ヒーラー / sup サポート
    up: [Lv2 にする値段, Lv3 にする値段]

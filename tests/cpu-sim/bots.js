@@ -3,7 +3,7 @@
 function mkBots(A) {
   const { UNITS } = A;
   const fighting = k => !!UNITS[k] && !(UNITS[k].stats[0].coin || UNITS[k].stats[0].repair);
-  const tgtOK = (B, l) => A.castleUp(1, l) || (A.isSideLane(l) && A.castleUp(1, 1));   // その道の先に、たたく城がある
+  const tgtOK = (B, l) => A.castleUp(1, l) || (A.isSideLane(l) ? A.castleUp(1, 1) : A.castleUp(1, 0) || A.castleUp(1, 2));   // その道の先に、たたく城がある
   // 城の一撃: 自分の城の近くの敵が多い道(城が残っている道だけ)
   function strike(B, n, hp) {
     if (B.gauge[0] < A.STRIKE.charge) return;
@@ -81,7 +81,7 @@ function mkBots(A) {
     // ためて一気に
     if (P.coin >= 1200) st.rush = true;
     if (st.rush) {
-      let tl = 1, tv = 1e9; for (let l = 0; l < B.lanes; l++) { if (!tgtOK(B, l)) continue; const v = (A.castleUp(1, l) ? B.castle[1][l] : B.castle[1][1]) + (B.relay[l] && B.relay[l].own !== 0 ? 300 : 0); if (v < tv) { tv = v; tl = l; } }
+      let tl = 1, tv = 1e9; for (let l = 0; l < B.lanes; l++) { if (!tgtOK(B, l)) continue; const v = (A.castleUp(1, l) ? B.castle[1][l] : A.isSideLane(l) ? B.castle[1][1] : Math.min(...[0, 2].filter(x => A.castleUp(1, x)).map(x => B.castle[1][x]))) + (B.relay[l] && B.relay[l].own !== 0 ? 300 : 0); if (v < tv) { tv = v; tl = l; } }
       const up = fight.filter(k => A.lvOf(0, k) < 3 && P.coin >= A.upCost(0, k) + 300); if (up.length) { A.levelUp(0, up[0]); return; }
       const k = best(fight); if (k) { A.spawn(0, k, tl); return; }
       if (P.coin < 250) st.rush = false;
