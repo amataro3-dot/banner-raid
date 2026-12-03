@@ -895,7 +895,8 @@ function hud() {
 }
 
 /* ---------- 戦場をかく ---------- */
-const TOP = () => H * 0.17, BOT = () => H * 0.9;
+/* 城の正面の位置: 城(高さ CH)・旗(CH の 0.8)・HP のバーが画面に入るように、すきまから決める(画面が低くても切れない) */
+const TOP = () => CH() * 1.8 + BAR_H() + 3, BOT = () => H - CH() - BAR_H() - 4;
 const VP = p => (MS ? LANE - p : p);                 // 相手側から見ているときは上下が逆
 const VL = l => (MS && B ? B.lanes - 1 - l : l);     // 左右も逆(180度まわして見る)
 const Y = p => BOT() - (VP(p) / LANE) * (BOT() - TOP());
@@ -1201,7 +1202,7 @@ function flagAt(c, x, bottom, fh) {
   cx.drawImage(im, x - fw / 2, bottom - fh, fw, fh);
 }
 /* 城の大きさ: 幅は道より少し広く(積み木3つ)、旗の高さは城壁の 0.8 */
-const CW = () => ROAD() * 1.08, CH = () => ROAD() * 0.36;
+const CW = () => ROAD() * 1.08, CH = () => Math.min(ROAD() * 0.36, H * 0.075);   // 画面が低いときは城を少し低く
 /* 陣営 s の、道 l の城。見ている人の城は下(青)、相手の城は上(赤)。前(道のほう)が TOP・BOT */
 function castleDraw(s, l, bars) {
   const look = s !== MS, c = look ? 'r' : 'b', x = laneX(VL(l)), w = CW(), h = CH(), fh = h * 0.8;
