@@ -1016,7 +1016,7 @@ function draw() {
 const VIZ = { m: new Map(), falls: [], t: 0, white: new Map() };
 let UNIT_H = 0.78;   // 人型キャラの背の高さ(道の幅に対する割合)
 function backImg(key) { const im = img(key + '-b'); return im.complete && im.naturalWidth ? im : null; }
-const BACK_KEYS = new Set(['knight', 'knight2', 'paladin', 'archer', 'archer2', 'sniper', 'sword', 'sword2', 'sword3', 'mage', 'mage2', 'frost', 'lancer', 'cleric', 'cleric2', 'shaman', 'golem', 'bard', 'bard2', 'bard3', 'merchant', 'engineer', 'shinobi', 'shinobi2', 'viking', 'viking2', 'viking3']);   // 後ろ向きの絵があるキャラ(テスト中)
+const BACK_KEYS = new Set(['knight', 'knight2', 'paladin', 'archer', 'archer2', 'sniper', 'sword', 'sword2', 'sword3', 'mage', 'mage2', 'frost', 'lancer', 'cleric', 'cleric2', 'shaman', 'golem', 'bard', 'bard2', 'bard3', 'merchant', 'merchant2', 'merchant3', 'engineer', 'shinobi', 'shinobi2', 'viking', 'viking2', 'viking3']);   // 後ろ向きの絵があるキャラ(テスト中)
 /* 白いシルエット(光るとき用) */
 function whiteOf(im) {
   let c = VIZ.white.get(im);
