@@ -70,7 +70,7 @@ function newBattle(seed, opt) {
   const size = [0, 1].map(sd => Math.max(1, pl.filter(p => p.side === sd).length));
   B = {
     tick: 0, t: 0, rng: makeRng(seed || 1), uid: 1, lanes, pl,
-    castleMax: size.map(n => [CASTLE_HP * n, CASTLE_MID_HP * n, CASTLE_HP * n]), castle: size.map(n => [0, 1, 2].map(() => CASTLE_HP * n)), gauge: [0, 0],   // 城は陣営ごとに3つ(道ごと)
+    castleMax: size.map(n => [CASTLE_HP * n, CASTLE_MID_HP * n, CASTLE_HP * n]), castle: size.map(n => [CASTLE_HP * n, CASTLE_MID_HP * n, CASTLE_HP * n]), gauge: [0, 0],   // 城は陣営ごとに3つ(道ごと)
     wind: [0, 0],   // 追い風の残り秒数(陣営ごと)
     relay: [0, 1, 2].map(l => (isSideLane(l) ? { own: -1, hp: RELAY.max } : null)),   // 中継所(左右の道だけ)。own: -1 だれのものでもない / 0 / 1
     cpu: !on, online: !!on,
