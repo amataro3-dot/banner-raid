@@ -953,6 +953,7 @@ function draw() {
   // キャラ(奥=上から順に)
   const us = B.units.slice().sort((a, b) => uY(a) - uY(b) || a.id - b.id);
   const now = performance.now() / 1000, vdt = Math.min(0.1, now - (VIZ.t || now)); VIZ.t = now;
+  spellFx(vdt, 0);   // 呪文の見た目(キャラの下: 氷の結晶)
   // 斬りあとは、キャラより先にかく(キャラのうしろに見える)
   if (SLASH_UNDER) for (const f of B.fx) if (f.line && fxKind(f) === 'slash') fxLine(f);
   const alive = new Set();
@@ -987,33 +988,20 @@ function draw() {
       cx.fillStyle = 'rgba(200,200,200,.6)';
       for (let i = 0; i < 5; i++) { cx.beginPath(); cx.arc(laneX(VL(f.l)) + (i - 2) * ROAD() * 0.2, fy - (1.2 - f.t) * 10 * (i % 2 + 1), ROAD() * 0.12 * (1.4 - f.t), 0, 7); cx.fill(); }
     }
-    if (f.spell) {   // 呪文の光
-      const S = SPELLS[f.spell];
-      if (f.spell === 'wind') { cx.fillStyle = 'rgba(140,235,140,.22)'; cx.fillRect(0, 0, W, H); }
-      else {
-        const lx = laneX(VL(f.l));
-        cx.fillStyle = f.spell === 'bolt' ? 'rgba(255,250,180,.45)' : 'rgba(150,220,255,.45)'; cx.fillRect(lx - ROAD() / 2, 0, ROAD(), H);
-        if (f.spell === 'bolt') {   // ジグザグの稲妻
-          cx.strokeStyle = '#fff6a0'; cx.lineWidth = 3; cx.beginPath();
-          for (let i = 0; i <= 10; i++) { const yy = TOP() + (BOT() - TOP()) * i / 10, xx = lx + (i % 2 ? 1 : -1) * ROAD() * 0.18; if (i) cx.lineTo(xx, yy); else cx.moveTo(xx, yy); }
-          cx.stroke();
-        }
-      }
-      if (S) { cx.font = `${Math.round(SPR() * 0.5)}px sans-serif`; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText(S.icon, f.l >= 0 ? laneX(VL(f.l)) : W / 2, H / 2); cx.textBaseline = 'alphabetic'; }
-    }
     if (f.strike !== undefined) {
       const s = f.strike, y0 = Y(homeP(s)), y1 = Y(s === 0 ? STRIKE.reach : LANE - STRIKE.reach);
       cx.fillStyle = 'rgba(255,200,40,.5)'; cx.fillRect(laneX(VL(f.l)) - ROAD() / 2, Math.min(y0, y1), ROAD(), Math.abs(y1 - y0));
     }
     cx.globalAlpha = 1;
   }
+  spellFx(0, 1);   // 呪文の見た目(キャラの上: 稲妻・葉っぱ・白い光)
   for (const b of bars) bigBar(...b);
 }
 /* ---------- キャラの絵と動き(見た目だけ。戦場の計算には使わない) ----------
    - 自分のキャラは後ろ向き(img + '-b')、相手のキャラは前向き。後ろ向きの絵が読めるまでは前向き
    - 歩く: ぴょこぴょこ上下 + 少し左右にかたむく(おもちゃの歩き方) / 攻撃: 前に踏みこんで戻る(u.act)
    - やられた: 白く光って、少しうしろへ(u.hitT) / 倒れた: パタンと倒れて消える(VIZ.falls) */
-const VIZ = { m: new Map(), falls: [], t: 0, white: new Map() };
+const VIZ = { m: new Map(), falls: [], t: 0, white: new Map(), ice: new Map(), yel: new Map(), shock: new Map(), spells: [], leaves: [], seenFx: new WeakSet() };
 let UNIT_H = 0.78;   // 人型キャラの背の高さ(道の幅に対する割合)
 function backImg(key) { const im = img(key + '-b'); return im.complete && im.naturalWidth ? im : null; }
 /* 白いシルエット(光るとき用) */
@@ -1025,6 +1013,147 @@ function whiteOf(im) {
     VIZ.white.set(im, c);
   }
   return c;
+}
+/* 色をつけたシルエット(氷: 青白い / 雷: 黄色)。もとの絵の明るさを少し残す */
+function tintOf(im, map, rgb, keep) {
+  let c = map.get(im);
+  if (!c) {
+    c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
+    const g = c.getContext('2d'); g.drawImage(im, 0, 0);
+    g.globalCompositeOperation = 'source-atop'; g.fillStyle = `rgba(${rgb},${1 - keep})`; g.fillRect(0, 0, c.width, c.height);
+    g.fillStyle = 'rgba(255,255,255,.35)'; g.fillRect(0, 0, c.width * 0.45, c.height * 0.4);   // 氷のつやの光(左上)
+    map.set(im, c);
+  }
+  return c;
+}
+const iceOf = im => tintOf(im, VIZ.ice, '175,225,255', 0.3);
+const shockOf = im => tintOf(im, VIZ.yel, '255,245,140', 0.15);
+/* ---------- 呪文の見た目(v=42。見た目だけ。戦場の計算には使わない) ----------
+   - 雷: 空から太い稲妻が何本か落ちる → 当たった敵がビリッと光る → 画面が一瞬白く
+   - 氷: 道に氷の結晶が広がって消える。固まった敵は、キャラの形のまま青白い氷(unitDraw)
+   - 追い風: 葉っぱが、味方の進む向きに流れていく(効いているあいだ) */
+const SPELL_VIZ = { boltN: 4, boltGap: 0.07, boltLife: 0.18, flashAt: 0.3, flash: 0.5, iceGrow: 0.35, iceLife: 1.1, leafBurst: 30, leafRate: 4 };
+function spellFx(vdt, layer) {
+  const V = SPELL_VIZ;
+  if (layer === 0) {
+    // 新しく使われた呪文を見つける(B.fx は計算のもの。さわらずに、見たかどうかだけ覚える)
+    for (const f of B.fx) {
+      if (!f.spell || VIZ.seenFx.has(f)) continue;
+      VIZ.seenFx.add(f);
+      const o = 1 - f.side, hits = B.units.filter(u => u.side === o && u.lane === f.l && u.dg === null && !u.wall);
+      VIZ.spells.push({ k: f.spell, side: f.side, l: f.l, t: 0, hits: hits.map(u => u.id), ps: hits.map(u => [X(u.x, u.lane), uY(u)]), seed: Math.random() * 1000 });
+      if (f.spell === 'wind') for (let i = 0; i < V.leafBurst; i++) leafAdd(f.side);
+    }
+    for (const z of VIZ.spells) z.t += vdt;
+    VIZ.spells = VIZ.spells.filter(z => z.t < 1.4);
+    // 追い風: 効いているあいだ、葉っぱをたす
+    if (B.wind) for (const u of B.units) {   // 味方のキャラ1体ごとに、うしろから葉っぱ
+      if (!(B.wind[u.side] > 0) || u.wall || u.hp <= 0) continue;
+      const v = VIZ.m.get(u.id);
+      if (v && v.h && Math.random() < V.leafRate * vdt) leafAt(u.side, v.x, v.y, v.w, v.h);
+    }
+    for (const lf of VIZ.leaves) { lf.t += vdt; lf.x += lf.vx * vdt; lf.y += lf.vy * vdt; lf.a += lf.va * vdt; }
+    VIZ.leaves = VIZ.leaves.filter(lf => lf.t < lf.life);
+    // 氷の結晶(道に広がる)
+    for (const z of VIZ.spells) if (z.k === 'ice') iceFloor(z);
+    return;
+  }
+  for (const z of VIZ.spells) if (z.k === 'bolt') boltDraw(z);
+  leavesDraw();
+  // 雷の最後に画面が一瞬白く
+  for (const z of VIZ.spells) if (z.k === 'bolt' && z.t > V.flashAt) {
+    const k = (z.t - V.flashAt) / V.flash; if (k < 1) { cx.fillStyle = `rgba(255,255,240,${0.55 * (1 - k) * (1 - k)})`; cx.fillRect(0, 0, W, H); }
+  }
+}
+/* 稲妻: 空(画面の上)から、当たった敵(いなければ道にちらばる)へ */
+function boltDraw(z) {
+  const V = SPELL_VIZ, lx = laneX(VL(z.l)), n = V.boltN;
+  for (let i = 0; i < n; i++) {
+    const t0 = i * V.boltGap, k = (z.t - t0) / V.boltLife;
+    const tp = z.ps.length ? z.ps[i % z.ps.length] : null, target = tp ? [tp[0] + (i >= z.ps.length ? (i % 2 ? 1 : -1) * ROAD() * 0.2 : 0), tp[1]] : [lx + (i % 2 ? 1 : -1) * ROAD() * 0.15, TOP() + (BOT() - TOP()) * (0.2 + 0.2 * i)];
+    const id = z.hits[i % Math.max(1, z.hits.length)];
+    if (k >= 0 && !z['hit' + i]) { z['hit' + i] = 1; if (id !== undefined) VIZ.shock.set(id, 0.45); }
+    if (k < 0 || k > 1) continue;
+    const a = k < 0.15 ? 1 : 1 - (k - 0.15) / 0.85;
+    // ジグザグの道すじ(毎フレームちょっと変える = ちらつく)
+    const pts = [], x0 = target[0] + ((z.seed + i * 37) % 30 - 15), steps = 9;
+    for (let j = 0; j <= steps; j++) {
+      const q = j / steps, jit = j === 0 || j === steps ? 0 : (Math.random() - 0.5) * ROAD() * 0.35;
+      pts.push([x0 + (target[0] - x0) * q + jit, target[1] * q]);
+    }
+    cx.save(); cx.lineJoin = 'round'; cx.lineCap = 'round';
+    for (const [lw, col] of [[SPR() * 0.55, `rgba(255,220,60,${0.3 * a})`], [SPR() * 0.26, `rgba(255,240,140,${0.85 * a})`], [SPR() * 0.11, `rgba(255,255,255,${a})`]]) {
+      cx.strokeStyle = col; cx.lineWidth = lw; cx.beginPath(); pts.forEach(([px, py], j) => j ? cx.lineTo(px, py) : cx.moveTo(px, py)); cx.stroke();
+    }
+    // 落ちた所の光
+    const g = cx.createRadialGradient(target[0], target[1], 0, target[0], target[1], SPR() * 0.9);
+    g.addColorStop(0, `rgba(255,255,255,${a})`); g.addColorStop(0.4, `rgba(255,240,120,${0.6 * a})`); g.addColorStop(1, 'rgba(255,240,120,0)');
+    cx.fillStyle = g; cx.beginPath(); cx.arc(target[0], target[1], SPR() * 0.9, 0, 7); cx.fill();
+    cx.restore();
+  }
+}
+/* 氷の結晶: 道の上を、敵のいる所(いなければ真ん中)から上下に広がる → 消える */
+function iceFloor(z) {
+  const V = SPELL_VIZ, lx = laneX(VL(z.l)), rw = ROAD() * 0.9;
+  const grow = Math.min(1, z.t / V.iceGrow), fade = z.t < V.iceLife * 0.6 ? 1 : Math.max(0, 1 - (z.t - V.iceLife * 0.6) / (V.iceLife * 0.4));
+  if (fade <= 0) return;
+  const cy = z.ps.length ? z.ps.reduce((a, p) => a + p[1], 0) / z.ps.length : (TOP() + BOT()) / 2;
+  const span = (BOT() - TOP()) * 0.6 * (1 - (1 - grow) * (1 - grow));
+  const y0 = Math.max(TOP(), cy - span), y1 = Math.min(BOT(), cy + span);
+  cx.save();
+  const g = cx.createLinearGradient(0, y0, 0, y1);
+  g.addColorStop(0, 'rgba(200,240,255,0)'); g.addColorStop(0.15, `rgba(200,240,255,${0.5 * fade})`); g.addColorStop(0.85, `rgba(200,240,255,${0.5 * fade})`); g.addColorStop(1, 'rgba(200,240,255,0)');
+  cx.fillStyle = g; cx.fillRect(lx - rw / 2, y0, rw, y1 - y0);
+  // 雪の結晶(6本の枝)
+  let r = z.seed;
+  const rnd = () => (r = (r * 9301 + 49297) % 233280) / 233280;
+  for (let i = 0; i < 16; i++) {
+    const py = cy + (rnd() * 2 - 1) * (BOT() - TOP()) * 0.6, px = lx + (rnd() - 0.5) * rw * 0.85;
+    if (py < y0 || py > y1) { rnd(); continue; }
+    const sz = SPR() * (0.08 + rnd() * 0.1) * Math.min(1, grow * 1.5);
+    cx.strokeStyle = `rgba(255,255,255,${0.95 * fade})`; cx.lineWidth = Math.max(1.5, sz * 0.18); cx.lineCap = 'round';
+    for (let b = 0; b < 6; b++) {
+      const an = b * Math.PI / 3 + z.t * 0.6, ex = px + Math.cos(an) * sz, ey = py + Math.sin(an) * sz;
+      cx.beginPath(); cx.moveTo(px, py); cx.lineTo(ex, ey);
+      const mx = px + Math.cos(an) * sz * 0.6, my = py + Math.sin(an) * sz * 0.6;
+      cx.moveTo(mx, my); cx.lineTo(mx + Math.cos(an + 0.7) * sz * 0.3, my + Math.sin(an + 0.7) * sz * 0.3);
+      cx.moveTo(mx, my); cx.lineTo(mx + Math.cos(an - 0.7) * sz * 0.3, my + Math.sin(an - 0.7) * sz * 0.3);
+      cx.stroke();
+    }
+  }
+  cx.restore();
+}
+/* 葉っぱ: 使った人の味方が進む向き(画面で、自分なら上・相手なら下)に流れる。道の中だけ */
+const laneXs = () => Array.from({ length: B.lanes }, (_, l) => laneX(l));
+function leafNew(side, x, y, sp, life) {
+  const up = side === MS ? -1 : 1;
+  VIZ.leaves.push({ x, y, vx: (Math.random() - 0.5) * ROAD() * 0.5, vy: up * sp, a: Math.random() * 6.28, va: (Math.random() - 0.5) * 10,
+    t: 0, life, sz: SPR() * (0.09 + Math.random() * 0.05), c: Math.random() < 0.5 ? '#6cc24a' : '#a5dc5a' });
+}
+/* 使った瞬間: 自分の城のあたりから、道ごとにふわっと舞い上がる */
+function leafAdd(side) {
+  const up = side === MS ? -1 : 1, xs = laneXs(), lx = xs[Math.floor(Math.random() * xs.length)];
+  const y = (up < 0 ? BOT() : TOP()) - up * Math.random() * (BOT() - TOP()) * 0.15;
+  leafNew(side, lx + (Math.random() - 0.5) * ROAD() * 0.8, y, H * (0.3 + Math.random() * 0.25), 0.7 + Math.random() * 0.4);
+}
+/* 効いているあいだ: キャラのうしろから出て、キャラを追いこして前へ */
+function leafAt(side, x, y, w, h) {
+  const up = side === MS ? -1 : 1;
+  leafNew(side, x + (Math.random() - 0.5) * w * 0.8, y - up * h * (0.4 + Math.random() * 0.2), H * (0.12 + Math.random() * 0.06), 0.6 + Math.random() * 0.3);
+}
+function leavesDraw() {
+  cx.save();
+  for (const lf of VIZ.leaves) {
+    const a = Math.min(1, lf.t * 4, (lf.life - lf.t) * 3);
+    // 風の線
+    cx.strokeStyle = `rgba(255,255,255,${0.35 * a})`; cx.lineWidth = 1.5;
+    cx.beginPath(); cx.moveTo(lf.x, lf.y); cx.lineTo(lf.x - lf.vx * 0.12, lf.y - lf.vy * 0.12); cx.stroke();
+    cx.save(); cx.globalAlpha = a; cx.translate(lf.x, lf.y); cx.rotate(lf.a);
+    cx.fillStyle = lf.c; cx.beginPath(); cx.ellipse(0, 0, lf.sz, lf.sz * 0.45, 0, 0, 7); cx.fill();
+    cx.strokeStyle = 'rgba(40,110,30,.8)'; cx.lineWidth = 1; cx.beginPath(); cx.moveTo(-lf.sz, 0); cx.lineTo(lf.sz, 0); cx.stroke();
+    cx.restore();
+  }
+  cx.restore();
 }
 function unitDraw(u, vdt) {
   const mine = u.side === MS;
@@ -1046,7 +1175,7 @@ function unitDraw(u, vdt) {
   let x = X(u.x, u.lane), gy = Y(u.p);
   if (u.dg !== null) { const q = dgPos(u); x = x * (1 - q.q) + X(u.x, u.dgL) * q.q; gy = Y(q.p); }   // 曲がった道
   const y = gy + bob + fwd * atk * h * 0.16 - fwd * hit * h * 0.05;
-  const rot = tall ? Math.sin(v.ph) * 0.07 * v.mv + (mine ? 1 : -1) * atk * 0.12 : 0;
+  const rot = tall && !(u.iceT > 0) ? Math.sin(v.ph) * 0.07 * v.mv + (mine ? 1 : -1) * atk * 0.12 : 0;   // 固まっているときは、かたむかない
   // 足もとの影: 自分は青、相手は赤
   cx.fillStyle = mine ? 'rgba(40,130,230,.55)' : 'rgba(220,40,40,.55)';
   cx.beginPath();
@@ -1054,20 +1183,35 @@ function unitDraw(u, vdt) {
   else cx.ellipse(x - w * 0.08, y + h * 0.42, w * 0.26, h * 0.13, 0, 0, 7);
   cx.fill();
   if (u.slowT > 0) { cx.fillStyle = 'rgba(124,200,255,.35)'; cx.beginPath(); cx.ellipse(x, y, w * 0.3, h * 0.45, 0, 0, 7); cx.fill(); }
-  if (B.wind[u.side] > 0) {   // 追い風: うしろに緑の線
-    const bk = mine ? 1 : -1; cx.strokeStyle = 'rgba(140,235,140,.8)'; cx.lineWidth = 2;
-    for (const dx of [-0.2, 0, 0.2]) { const yy = y + bk * h * (0.25 + Math.abs(dx)); cx.beginPath(); cx.moveTo(x + dx * w, yy); cx.lineTo(x + dx * w, yy + bk * h * 0.35); cx.stroke(); }
-  }
+  const sh = VIZ.shock.get(u.id) || 0;   // 雷に打たれて光っている残り
   if (ok) {
     cx.save(); cx.translate(x, y + h * 0.5); cx.rotate(rot);   // 足もとを中心にかたむける
     cx.drawImage(im, -w / 2, -h, w, h);
     if (hit > 0) { cx.globalAlpha = Math.min(1, hit) * 0.85; cx.drawImage(whiteOf(im), -w / 2, -h, w, h); }
+    if (u.iceT > 0) {   // 氷: キャラの形のまま青白い氷に(とける前の0.5秒で、うすくなる)
+      cx.globalAlpha = Math.min(1, u.iceT / 0.5) * 0.85; cx.drawImage(iceOf(im), -w / 2, -h, w, h);
+    }
+    if (sh > 0) {   // 雷に打たれた: 黄色く光る
+      cx.globalAlpha = (sh / 0.45) * (0.55 + 0.45 * Math.sin(sh * 60)); cx.drawImage(shockOf(im), -w / 2, -h, w, h);
+    }
     cx.restore();
   }
-  if (u.iceT > 0) {   // 氷: 水色の四角でつつむ
-    const iw = Math.max(w * 0.75, SPR() * 0.3);
-    cx.fillStyle = 'rgba(170,225,255,.5)'; cx.strokeStyle = 'rgba(235,250,255,.95)'; cx.lineWidth = 2;
-    cx.fillRect(x - iw / 2, y - h * 0.5, iw, h); cx.strokeRect(x - iw / 2, y - h * 0.5, iw, h);
+  if (u.iceT > 0) {   // 氷のきらめき
+    const a = Math.min(1, u.iceT / 0.5), tw = 0.5 + 0.5 * Math.sin(VIZ.t * 5 + u.id);
+    cx.fillStyle = `rgba(255,255,255,${a * tw})`;
+    const gx = x - w * 0.18, gy2 = y - h * 0.2, r = SPR() * 0.05;
+    cx.beginPath(); cx.moveTo(gx, gy2 - r); cx.lineTo(gx + r * 0.25, gy2); cx.lineTo(gx, gy2 + r); cx.lineTo(gx - r * 0.25, gy2); cx.fill();
+    cx.beginPath(); cx.moveTo(gx - r, gy2); cx.lineTo(gx, gy2 + r * 0.25); cx.lineTo(gx + r, gy2); cx.lineTo(gx, gy2 - r * 0.25); cx.fill();
+  }
+  if (sh > 0) {   // 雷に打たれた: まわりにビリビリ
+    if (sh - vdt > 0) VIZ.shock.set(u.id, sh - vdt); else VIZ.shock.delete(u.id);
+    cx.strokeStyle = '#fff59a'; cx.lineWidth = 2;
+    for (let i = 0; i < 3; i++) {
+      const an = Math.random() * 6.28, r0 = w * 0.3, r1 = w * 0.55;
+      cx.beginPath(); cx.moveTo(x + Math.cos(an) * r0, y + Math.sin(an) * r0 * 1.3);
+      cx.lineTo(x + Math.cos(an + 0.3) * (r0 + r1) / 2, y + Math.sin(an - 0.3) * (r0 + r1) / 2 * 1.3);
+      cx.lineTo(x + Math.cos(an) * r1, y + Math.sin(an) * r1 * 1.3); cx.stroke();
+    }
   }
   Object.assign(v, { x, y, w, h, im: ok ? im : null, dead: !!u.dead, fdir: mine ? -1 : 1 });
   bar(x, y - h * 0.5 - 4, u.hp / u.max, mine ? '#3fa9f5' : '#e74c3c', Math.max(w, SPR() * 0.5) * 0.5);
