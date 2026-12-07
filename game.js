@@ -646,14 +646,18 @@ function cpuLane(defend) {
 }
 
 /* ---------- 画面: ホーム ---------- */
+/* 背景の木のテーブルは、ホームだけ(body.table) */
+const tableBg = on => document.body.classList.toggle('table', on);
 function home() {
-  stopLoop(); guardRoom(false);
+  stopLoop(); guardRoom(false); tableBg(true);
   app.innerHTML = `
-  <h1 class="title">BANNER RAID</h1>
-  <div class="dim">${T('キャラを出撃させて、相手の城を落とせ！')}</div>
-  ${langSwitchHtml()}
-  <div class="card left">
-    <div class="lbl">${T('遊び方')}</div>
+  <h1 class="logo"><img src="${imgSrc('logo')}" alt="BANNER RAID"></h1>
+  <div class="tag">${T('キャラを出撃させて、相手の城を落とせ！')}</div>
+  <canvas id="hsc" class="hscene"></canvas>
+  <button id="solo" class="wide wood">${T('ひとりで練習(CPU対戦)')}</button>
+  ${window.NO_ONLINE ? `<button class="wide wood" disabled>${T('オンライン対戦は muddys-games.com で遊べます')}</button>` : `<button id="online" class="wide wood">${T('オンライン対戦(8人まで)')}</button>`}
+  <details class="card left howto">
+    <summary class="lbl">${T('遊び方')}</summary>
     <div>${T('① 12体のキャラから4体と、呪文を1つ選ぶ')}</div>
     <div>${T('⬆ でキャラのレベルを上げられる(Lv3まで)。4体は Lv3 で進化する')}</div>
     <div>${T('② コインは時間でたまる。キャラのボタンを道までドラッグして出撃')}</div>
@@ -663,14 +667,49 @@ function home() {
     <div>${T('⑤ 道は3本。城は左・真ん中・右の3つ。左右の道のまん中に中継所があり、HPを削りきると自分のものになる(コインが多くたまる・相手は通れない)')}</div>
     <div>${T('中継所を取って、その先の相手の城を落とすと、道が曲がって相手の真ん中の城へ向かう')}</div>
     <div>${T('⑥ 相手の城を2つ先に落としたほうが勝ち(5分たったら、落とした城の数 → 残った城のHPでくらべる)')}</div>
-  </div>
-  <button id="solo" class="wide">${T('ひとりで練習(CPU対戦)')}</button>
-  ${window.NO_ONLINE ? `<button class="wide sub" disabled>${T('オンライン対戦は muddys-games.com で遊べます')}</button>` : `<button id="online" class="wide">${T('オンライン対戦(8人まで)')}</button>`}
-  <div class="dim small">${T('試作版です。キャラの強さは、遊びながら調整します')}</div>
+  </details>
+  ${langSwitchHtml()}
+  <div class="tag small">${T('試作版です。キャラの強さは、遊びながら調整します')}</div>
   ${FOOT()}`;
   langSwitchInit(() => { });
-  $('solo').onclick = () => draft();
-  if ($('online')) $('online').onclick = () => netHome();
+  homeScene();
+  $('solo').onclick = () => { tableBg(false); draft(); };
+  if ($('online')) $('online').onclick = () => { tableBg(false); netHome(); };
+}
+/* ホームの小さな戦場: 盤の上に、上は赤の城と前向きの3体、下は青の城と後ろ向きの3体 */
+const HOME_FOE = ['sword', 'knight', 'mage'], HOME_ME = ['archer', 'golem', 'lancer'];
+function homeScene() {
+  const c = $('hsc'); if (!c) return;
+  const keys = ['f-board', 'f-wall-r', 'f-wall-b', 'f-flag-r', 'f-flag-b', ...HOME_FOE, ...HOME_ME.map(k => k + '-b')];
+  const ims = keys.map(img);
+  const draw = () => {
+    if (!document.body.contains(c)) return;
+    const dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = Math.round(w * 0.78);
+    c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); c.style.height = h + 'px';
+    const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.imageSmoothingEnabled = false;
+    const bd = img('f-board');
+    if (ready(bd)) { const sh = iw(bd) * h / w; g.drawImage(bd, 0, (ih(bd) - sh) / 2, iw(bd), sh, 0, 0, w, h); }
+    const road = w * 0.3, lx = l => w * (0.15 + l * 0.35), cw = road * 1.08, ch = road * 0.36, fh = ch * 0.8;
+    const wall = (col, x, top) => {
+      const im = img('f-wall-' + col); if (!ready(im)) return;
+      const tw = ch * iw(im) / ih(im);
+      for (let i = 0; i * tw < cw - 0.5; i++) { const dw = Math.min(tw, cw - i * tw); g.drawImage(im, 0, 0, iw(im) * dw / tw, ih(im), x - cw / 2 + i * tw, top, dw, ch); }
+      const f = img('f-flag-' + col); if (ready(f)) { const fw = fh * iw(f) / ih(f); g.drawImage(f, x - fw / 2, top + ch * 0.06 - fh, fw, fh); }
+    };
+    const topR = fh + 2, topB = h - ch - 2;
+    const unit = (key, x, gy, mine) => {
+      const im = img(key); if (!ready(im)) return;
+      const u = UNITS[key.replace(/-b$/, '')], uh = w * 0.17 * UNIT_H * (u.stats ? u.stats[0].size || 1 : u.size || 1) * 1.25, uw = uh * iw(im) / ih(im);
+      g.fillStyle = mine ? 'rgba(40,130,230,.55)' : 'rgba(220,40,40,.55)';
+      g.beginPath(); g.ellipse(x, gy, uw * 0.42, uh * 0.08, 0, 0, 7); g.fill();
+      g.drawImage(im, x - uw / 2, gy - uh * 0.96, uw, uh);
+    };
+    for (let l = 0; l < 3; l++) { wall('r', lx(l), topR); wall('b', lx(l), topB); }
+    for (let l = 0; l < 3; l++) unit(HOME_FOE[l], lx(l), h * 0.43, false);
+    for (let l = 0; l < 3; l++) unit(HOME_ME[l] + '-b', lx(l), h * 0.75, true);
+  };
+  ims.forEach(im => { if (!ready(im)) im.addEventListener('load', draw, { once: true }); });
+  draw();
 }
 
 /* ---------- 戻るボタンの確認(backguard.js) ---------- */

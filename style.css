@@ -146,3 +146,26 @@ hr{border:0;border-top:1px solid var(--bd);margin:10px 0}
 .pb.sp.poor .sic{opacity:.45}
 .ghost.gsp{width:auto;font-size:52px;line-height:1}
 .tm .spi{font-size:20px;margin-left:2px;vertical-align:middle;font-weight:400}
+
+/* ---------- ホーム: 木のテーブルの上に盤(おもちゃ・ボードゲーム風) ---------- */
+body.table{background:#a5683f url(img/f-table.png) repeat;background-size:158px 331px;image-rendering:pixelated}
+body.table #app{color:#fff7e6}
+.logo{margin:6px 0 0;line-height:0}
+.logo img{width:min(92%,360px);height:auto;image-rendering:pixelated;filter:drop-shadow(0 3px 0 rgba(60,30,10,.45))}
+.tag{color:#fff3dc;font-weight:700;text-shadow:0 1px 0 #5a3519,0 0 4px rgba(60,30,10,.6);margin:4px 0 8px}
+.tag.small{font-size:12px;font-weight:400}
+.hscene{display:block;width:100%;border-radius:8px;border:4px solid #6b3f1f;box-shadow:0 5px 0 #4a2a12,0 8px 14px rgba(0,0,0,.35);margin:4px 0 14px;image-rendering:pixelated}
+button.wood{position:relative;background:linear-gradient(#e2b47a,#c98f55);color:#3a1f0b;border:3px solid #6b3f1f;border-radius:8px;box-shadow:0 5px 0 #4a2a12,inset 0 2px 0 rgba(255,240,210,.7);text-shadow:0 1px 0 rgba(255,240,210,.6);font-size:17px;margin:4px 0 10px}
+button.wood::before,button.wood::after{content:"";position:absolute;top:50%;width:7px;height:7px;margin-top:-4px;border-radius:50%;background:#6b3f1f;box-shadow:inset 1px 1px 0 rgba(255,255,255,.3)}
+button.wood::before{left:10px}button.wood::after{right:10px}
+button.wood:active{transform:translateY(3px);box-shadow:0 2px 0 #4a2a12,inset 0 2px 0 rgba(255,240,210,.7)}
+body.table .howto{color:#3a2a1a;background:#fbf5e6;border:3px solid #6b3f1f;box-shadow:0 4px 0 #4a2a12}
+.howto summary{cursor:pointer;list-style:none;text-align:center;margin:0}
+.howto summary::-webkit-details-marker{display:none}
+.howto summary::after{content:" ▼";font-size:12px}
+.howto[open] summary{margin-bottom:6px}
+.howto[open] summary::after{content:" ▲"}
+body.table .lang button.sub{background:#fbf5e6;color:#3a2a1a;border:2px solid #6b3f1f}
+body.table .lang button.sub.on{background:#6b3f1f;color:#fff7e6}
+body.table .foot a{color:#fff3dc}
+body.table .foot{color:#fff3dc}
