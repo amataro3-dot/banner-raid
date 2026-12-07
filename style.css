@@ -77,15 +77,10 @@ button.mini{padding:7px 10px;font-size:13px}
 @keyframes pulse{50%{box-shadow:0 0 0 4px color-mix(in srgb,var(--gold) 45%,transparent)}}
 @media(prefers-reduced-motion:reduce){.strike.ready{animation:none}}
 .team{display:flex;justify-content:center;gap:4px;margin-top:8px}
-.team img{width:72px;image-rendering:pixelated}
 .ghost{position:fixed;z-index:50;width:96px;transform:translate(-50%,-70%);pointer-events:none;image-rendering:pixelated;filter:drop-shadow(0 4px 6px rgba(0,0,0,.4))}
 .intro{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;background:rgba(30,22,14,.86);color:#fff;line-height:1.3;cursor:pointer}
-.intro .team img{width:64px}
 .intro .vs{font-size:28px;font-weight:900;letter-spacing:4px;color:var(--gold)}
 .intro .dim{color:#fff}
-.team.foe img{filter:drop-shadow(0 3px 0 rgba(220,40,40,.8))}
-.team img{filter:drop-shadow(0 3px 0 rgba(40,130,230,.8))}
-.team.foe img{filter:drop-shadow(0 3px 0 rgba(220,40,40,.8))}
 .vsrow{display:flex;align-items:center;justify-content:center;gap:6px;margin-top:6px}
 .vsrow .team{margin-top:0}
 .intro[hidden]{display:none}
@@ -148,8 +143,8 @@ hr{border:0;border-top:1px solid var(--bd);margin:10px 0}
 .tm .spi{font-size:20px;margin-left:2px;vertical-align:middle;font-weight:400}
 
 /* ---------- ホーム: 木のテーブルの上に盤(おもちゃ・ボードゲーム風) ---------- */
-body.table{background:#a5683f url(img/f-table.png) repeat;background-size:158px 331px;image-rendering:pixelated}
-body.table #app{color:#fff7e6}
+body:has(.tbl){background:#a5683f url(img/f-table.png) repeat;background-size:158px 331px;image-rendering:pixelated}
+body:has(.tbl) #app{color:#fff7e6}
 .logo{margin:6px 0 0;line-height:0}
 .logo img{width:min(92%,360px);height:auto;image-rendering:pixelated;filter:drop-shadow(0 3px 0 rgba(60,30,10,.45))}
 .tag{color:#fff3dc;font-weight:700;text-shadow:0 1px 0 #5a3519,0 0 4px rgba(60,30,10,.6);margin:4px 0 8px}
@@ -159,13 +154,39 @@ button.wood{position:relative;background:linear-gradient(#e2b47a,#c98f55);color:
 button.wood::before,button.wood::after{content:"";position:absolute;top:50%;width:7px;height:7px;margin-top:-4px;border-radius:50%;background:#6b3f1f;box-shadow:inset 1px 1px 0 rgba(255,255,255,.3)}
 button.wood::before{left:10px}button.wood::after{right:10px}
 button.wood:active{transform:translateY(3px);box-shadow:0 2px 0 #4a2a12,inset 0 2px 0 rgba(255,240,210,.7)}
-body.table .howto{color:#3a2a1a;background:#fbf5e6;border:3px solid #6b3f1f;box-shadow:0 4px 0 #4a2a12}
+body:has(.tbl) .howto{color:#3a2a1a;background:#fbf5e6;border:3px solid #6b3f1f;box-shadow:0 4px 0 #4a2a12}
 .howto summary{cursor:pointer;list-style:none;text-align:center;margin:0}
 .howto summary::-webkit-details-marker{display:none}
 .howto summary::after{content:" ▼";font-size:12px}
 .howto[open] summary{margin-bottom:6px}
 .howto[open] summary::after{content:" ▲"}
-body.table .lang button.sub{background:#fbf5e6;color:#3a2a1a;border:2px solid #6b3f1f}
-body.table .lang button.sub.on{background:#6b3f1f;color:#fff7e6}
-body.table .foot a{color:#fff3dc}
-body.table .foot{color:#fff3dc}
+body:has(.tbl) .lang button.sub{background:#fbf5e6;color:#3a2a1a;border:2px solid #6b3f1f}
+body:has(.tbl) .lang button.sub.on{background:#6b3f1f;color:#fff7e6}
+body:has(.tbl) .foot a{color:#fff3dc}
+body:has(.tbl) .foot{color:#fff3dc}
+
+/* ---------- 4体の並び(はじめの画面・結果) ---------- */
+.team{display:flex;justify-content:center;align-items:flex-end;flex-wrap:wrap;gap:2px 0}
+.tm{display:inline-flex;align-items:flex-end;gap:6px;margin:0 4px}
+.tu{position:relative;display:inline-flex;align-items:flex-end;justify-content:center;min-width:44px;padding-bottom:6px}
+.tu img{position:relative;z-index:1;width:auto;height:calc(var(--s,1) * min(74px, 19vw));image-rendering:pixelated}
+.tu::after{content:"";position:absolute;left:50%;bottom:1px;width:52px;height:13px;margin-left:-26px;border-radius:50%;background:rgba(40,130,230,.55)}
+.team.foe .tu::after{background:rgba(220,40,40,.55)}
+.tm .spi{align-self:center}
+.tname{font-weight:800;font-size:15px;color:#2c6fbb}
+.tname.foe{color:#c0392b}
+.intro .vs{margin:2px 0}
+.intro .tname{color:#8fc8ff}.intro .tname.foe{color:#ff9a8a}
+/* 案A: 盤の帯の上に立つ */
+.tla .team{background:#93b58c url(img/f-board.png) center/100% auto;border:4px solid #6b3f1f;border-radius:8px;box-shadow:0 4px 0 #4a2a12;padding:14px 4px 8px;margin:4px 0 10px}
+.tla .intro .team{width:94%}
+/* 案B: いまのカードの上(ふちなし) */
+.tlb .team{background:#fbf5e6;border:3px solid #6b3f1f;border-radius:10px;box-shadow:0 4px 0 #4a2a12;padding:12px 4px 8px;margin:4px 0 10px}
+.tlb .intro .team{background:transparent;border:0;box-shadow:none}
+/* 結果の画面 */
+body:has(.tbl) h1.rt{color:#fff7e6;text-shadow:0 2px 0 #5a3519,0 0 6px rgba(60,30,10,.6)}
+body:has(.tbl) .card.res{color:#3a2a1a;background:#fbf5e6;border:3px solid #6b3f1f;box-shadow:0 4px 0 #4a2a12}
+body:has(.tbl) .card.res .dim{color:#6b5a48}
+.tside .tname{color:#fff3dc;text-shadow:0 1px 0 #5a3519,0 0 4px rgba(60,30,10,.6);text-align:left;margin:6px 4px 2px}
+.row2{display:flex;gap:10px}.row2 button{flex:1;margin:0}
+button.wood.sm{font-size:15px;padding:10px 8px}

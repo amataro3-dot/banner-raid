@@ -269,7 +269,7 @@ function netLobby() {
   ${mode === 'tour' ? '' : `<div class="dim small">${T('入っている人')}: ${order.map(tag).join('')}</div>`}
   ${body}
   ${host ? `<button id="st" class="wide" ${ready ? '' : 'disabled'}>${T('はじめる(キャラ選びへ)')}</button>` : `<div class="dim">${T('ホストが「はじめる」を押すのを待っています')}</div>`}
-  <button id="lv" class="sub">${T('部屋を出る')}</button>`;
+  <button id="lv" class="wood sm">${T('部屋を出る')}</button>`;
   if (host) {
     app.querySelectorAll('[data-md]').forEach(b => b.onclick = () => { LS.set('br-mode', b.dataset.md); NET.ref.child('meta/mode').set(b.dataset.md); });
     $('st').onclick = netHostStart;
@@ -370,7 +370,7 @@ function netMenu(msg) {
   ${tour}
   <div class="gms">${list || `<div class="dim">${T('試合はありません')}</div>`}</div>
   ${host ? `<button id="lobby" class="wide ${allDone ? '' : 'sub'}">${T('待ちあいへ(みんな)')}</button>${allDone ? '' : `<div class="dim small">${T('まだ終わっていない試合があります')}</div>`}` : `<div class="dim small">${allDone ? T('ホストが待ちあいにもどすのを待っています') : ''}</div>`}
-  <button id="lv" class="sub">${T('部屋を出る')}</button>`;
+  <button id="lv" class="wood sm">${T('部屋を出る')}</button>`;
   app.querySelectorAll('[data-watch]').forEach(b => b.onclick = () => netStart(b.dataset.watch, true));
   if ($('lobby')) $('lobby').onclick = () => { if (allDone || $('lobby').classList.contains('sure')) NET.ref.update({ 'meta/state': 'lobby', 'meta/champ': null }); else { $('lobby').classList.add('sure'); $('lobby').textContent = T('本当にもどす？'); } };
   $('lv').onclick = netLeave;
@@ -549,8 +549,8 @@ function netStopWatch(quiet) {
 
 /* ---------- 結果 ---------- */
 function netEndButtons() {
-  return `<button id="next" class="wide">${T('つづける')}</button>
-  <button id="lv" class="sub">${T('部屋を出る')}</button>`;
+  return `<button id="next" class="wide wood">${T('つづける')}</button>
+  <button id="lv" class="wood sm">${T('部屋を出る')}</button>`;
 }
 function netEndInit() {
   netScreen = 'end';

@@ -646,11 +646,11 @@ function cpuLane(defend) {
 }
 
 /* ---------- 画面: ホーム ---------- */
-/* 背景の木のテーブルは、ホームだけ(body.table) */
-const tableBg = on => document.body.classList.toggle('table', on);
+/* 背景の木のテーブル: 画面の中に <i class="tbl"></i> があるときだけ(style.css の body:has(.tbl)) */
+const TBL = '<i class="tbl" hidden></i>';
 function home() {
-  stopLoop(); guardRoom(false); tableBg(true);
-  app.innerHTML = `
+  stopLoop(); guardRoom(false);
+  app.innerHTML = `${TBL}
   <h1 class="logo"><img src="${imgSrc('logo')}" alt="BANNER RAID"></h1>
   <div class="tag">${T('キャラを出撃させて、相手の城を落とせ！')}</div>
   <canvas id="hsc" class="hscene"></canvas>
@@ -673,8 +673,8 @@ function home() {
   ${FOOT()}`;
   langSwitchInit(() => { });
   homeScene();
-  $('solo').onclick = () => { tableBg(false); draft(); };
-  if ($('online')) $('online').onclick = () => { tableBg(false); netHome(); };
+  $('solo').onclick = () => draft();
+  if ($('online')) $('online').onclick = () => netHome();
 }
 /* ホームの小さな戦場: 盤の上に、上は赤の城と前向きの3体、下は青の城と後ろ向きの3体 */
 const HOME_FOE = ['sword', 'knight', 'mage'], HOME_ME = ['archer', 'golem', 'lancer'];
@@ -856,7 +856,7 @@ function play(opt) {
   };
   // 最初に、おたがいの4体を見せる(タップか3秒で始まる)
   intro = 3;
-  $('intro').innerHTML = `<div class="dim">${esc(foeName())}</div><div class="team foe">${teamImgs(1 - MS)}</div><div class="vs">VS</div><div class="team">${teamImgs(MS)}</div><div class="dim">${esc(sideName(MS))}</div><div class="small">${T('タップでスタート')}</div>`;
+  $('intro').innerHTML = `<div class="tname foe">${esc(foeName())}</div><div class="team foe">${teamImgs(1 - MS)}</div><div class="vs">VS</div><div class="team">${teamImgs(MS)}</div><div class="tname">${esc(sideName(MS))}</div><div class="small">${T('タップでスタート')}</div>`;
   $('intro').onclick = () => { intro = 0; };
   lastT = performance.now(); acc = 0;
   raf = requestAnimationFrame(loop);
@@ -1480,7 +1480,8 @@ function showOver() {
 }
 
 /* ---------- 画面: 結果 ---------- */
-const teamImgs = side => B.pl.map((P, i) => P.side !== side ? '' : `<span class="tm">${P.deck.map(k => `<img src="${imgSrc(UNITS[k].stats[lvOf(i, k) - 1].img)}" alt="">`).join('')}${P.spell ? `<b class="spi">${SPELLS[P.spell].icon}</b>` : ''}</span>`).join('');
+/* 4体の絵: ゲームと同じ大きさの差(size)。足もとに青・赤の影。高さは style.css の .tu img(74px × size。幅のせまいスマホでは小さく) */
+const teamImgs = side => B.pl.map((P, i) => P.side !== side ? '' : `<span class="tm">${P.deck.map(k => { const st = UNITS[k].stats[lvOf(i, k) - 1]; return `<i class="tu"><img src="${imgSrc(st.img)}" alt="" style="--s:${st.size || 1}"></i>`; }).join('')}${P.spell ? `<b class="spi">${SPELLS[P.spell].icon}</b>` : ''}</span>`).join('');
 /* 陣営の名前: ひとりで練習は「自分」「CPU」、オンラインは参加した人の名前(net.js) */
 const sideName = sd => (B && B.online ? netSideName(sd) : sd === 0 ? T('自分') : 'CPU');
 function end() {
@@ -1492,18 +1493,17 @@ function end() {
   const winSide = r0 === 'win' ? 0 : r0 === 'lose' ? 1 : -1;
   const ttl = spec ? (winSide < 0 ? T('引き分け') : T('{name} の勝ち！', { name: sideName(winSide) })) : r === 'win' ? T('🏆 勝利！') : r === 'lose' ? T('🏳️ 敗北…') : T('引き分け');
   const why = overWhy();
-  app.innerHTML = `
-  <h1 class="title">${esc(ttl)}</h1>
-  <div class="card">
+  app.innerHTML = `${TBL}
+  <h1 class="title rt">${esc(ttl)}</h1>
+  <div class="card res">
     ${spec ? '' : `<div>${why}</div>`}
     <div class="dim">${esc(sideName(MS))} 🏰${3 - fallenN(MS)}・${Math.ceil(castleSum(MS))} / ${esc(sideName(1 - MS))} 🏰${3 - fallenN(1 - MS)}・${Math.ceil(castleSum(1 - MS))}</div>
     <div class="dim">${T('時間 {m}分{s}秒・倒した敵 {k}', { m: Math.floor(s / 60), s: s % 60, k: B.kills[MS] })}</div>
-    <div class="vsrow"><span class="dim small">${esc(sideName(MS))}</span><div class="team">${teamImgs(MS)}</div></div>
-    <div class="vsrow"><span class="dim small">${esc(sideName(1 - MS))}</span><div class="team foe">${teamImgs(1 - MS)}</div></div>
   </div>
-  ${B.online ? netEndButtons() : `<button id="again" class="wide">${T('同じキャラでもう一回')}</button>
-  <button id="re" class="sub">${T('キャラを選びなおす')}</button>
-  <button id="hm2" class="sub">${T('ホームへ')}</button>`}`;
+  <div class="tside"><div class="tname">${esc(sideName(MS))}</div><div class="team">${teamImgs(MS)}</div></div>
+  <div class="tside"><div class="tname foe">${esc(sideName(1 - MS))}</div><div class="team foe">${teamImgs(1 - MS)}</div></div>
+  ${B.online ? netEndButtons() : `<button id="again" class="wide wood">${T('同じキャラでもう一回')}</button>
+  <div class="row2"><button id="re" class="wood sm">${T('キャラを選びなおす')}</button><button id="hm2" class="wood sm">${T('ホームへ')}</button></div>`}`;
   if (B.online) return netEndInit();
   $('again').onclick = () => play(); $('re').onclick = () => draft(); $('hm2').onclick = home;
 }
