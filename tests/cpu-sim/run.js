@@ -16,7 +16,8 @@ const per = {};
 for (const bn of botList) per[bn] = [0, 0];
 decks.forEach((deck, i) => {
   for (const bn of botList) {
-    A.setPicks(deck); A.setCpu(cpu); A.setLanes(+lanes); A.setSpell(SP || A.SPELL_KEYS[i % 3]);
+    const own = bn === 'owner' || process.env.OWNER;   // owner ボットは持ち主の4体と雷
+    A.setPicks(own ? ['merchant', 'shinobi', 'golem', 'viking'] : deck); A.setCpu(cpu); A.setLanes(+lanes); A.setSpell(own ? 'bolt' : SP || A.SPELL_KEYS[i % 3]);
     A.newBattle(1000 + i * 31 + (+seed0) * 100003);
     const B = A.B; if (process.env.CPUSPELL) B.pl[1].spell = process.env.CPUSPELL; let s = (i + 1) * 2654435761 >>> 0; B.rng2 = () => (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296;
     const st = {}; const bot = bots[bn];

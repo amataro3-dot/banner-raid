@@ -471,10 +471,12 @@ function cpuThinkEasy(dt) {
    設定: relay 中継所を取りに行く強さ / guard・lostGuard 守りの強さ(城を1つ落とされたあとは lostGuard) /
    midAtk 真ん中の道を攻める点数のおまけ(真ん中の城を落とすと、真ん中の道が横の城へ曲がって強いため。2026-12-04) /
    mStack マーチャントを何体まで重ねるか / turtle 相手のマーチャントがこの数いたら、戦うキャラを Lv3 にしてコインを turtleKeep までとっておく(0 = しない)。
-   たつやの mStack・turtle は、マーチャントを重ねるボット(stack)で決めた(勝たれる率 83% → 43%。ほかのボットは変わらず) */
+   たつやの mStack・turtle は、マーチャントを重ねるボット(stack)で決めた(勝たれる率 83% → 43%。ほかのボットは変わらず)
+   spread 相手が稼いでいたら3本にばらばらに安いキャラを出す / spreadOpen 4体にマーチャントがいなければ、はじめのこの秒数もばらばらに /
+   oneSup 同じ道にバードは1体まで。この3つは、持ち主の作戦をまねたボット(owner)で決めた(2026-12-08。勝たれる率 64% → 40%。ほかのボットは変わらず) */
 const AI_SMART = {
   hard: { think: 0.4, reserve: 140, upFrom: 12, opening: false, push: false, strikeHp: 650, merchant: false, relay: 1, guard: 1.15, lostGuard: 1.4, mStack: 1, turtle: 0, midAtk: 150 },
-  oni:  { think: 0.2, reserve: 60,  upFrom: 0,  opening: true,  push: true,  strikeHp: 500, merchant: true, relay: 1.3, guard: 1.2, lostGuard: 1.6, mStack: 4, turtle: 2, turtleKeep: 600, midAtk: 150 },
+  oni:  { think: 0.2, reserve: 60,  upFrom: 0,  opening: true,  push: true,  strikeHp: 500, merchant: true, relay: 1.3, guard: 1.2, lostGuard: 1.6, mStack: 4, turtle: 2, turtleKeep: 600, midAtk: 150, spread: 1, spreadOpen: 60, oneSup: true },
 };
 const LV_VAL = [1, 1.7, 2.6];
 const isPassive = d => !!(d.coin || d.repair);
@@ -552,7 +554,7 @@ function cpuThinkSmart(dt, o) {
     if (!I.myFight) return null;
     const h = fight.filter(k => UNITS[k].role === 'heal' && ok(k) && !B.units.some(u => u.side === 1 && u.k === k && u.lane === A.pushLane && u.hp > 0 && B.units.filter(w => w.side === 1 && w.k === k).length >= 2));
     if (h.length && I.myFight >= 1) return h[0];
-    const b = fight.filter(k => UNITS[k].role === 'sup' && ok(k));
+    const b = fight.filter(k => UNITS[k].role === 'sup' && ok(k) && !(o.oneSup && B.units.some(u => u.side === 1 && u.k === k && u.hp > 0 && effLane(u) === A.supLane)));   // oneSup: 同じ道にバードなどは1体まで
     if (b.length && I.myFight >= 2) return b[0];
     return null;
   };
@@ -562,7 +564,7 @@ function cpuThinkSmart(dt, o) {
   for (let l = 0; l < B.lanes; l++) { const I = L[l]; const need = I.foeNear * guard - I.mine; if (I.front < reach && need > dv) { dv = need; dl = l; } }
   if (dl < 0 && !lost) for (let l = 0; l < B.lanes; l++) { const I = L[l]; const need = I.foeRelay * 0.9 - I.myRelay; if (I.foeRelay > 0 && B.relay[l].hp < RELAY.max * 0.8 && need > dv) { dv = need; dl = l; relayDef = true; } }
   if (dl >= 0) {
-    const I = L[dl];
+    const I = L[dl]; A.supLane = dl;
     let k = null;
     if (!I.myTank && (I.front < 40 || relayDef)) k = strongest(tanks) || null;
     if (!k) k = I.foeN >= 3 ? (fight.filter(x => ok(x) && (UNITS[x].stats[lvOf(1, x) - 1].splash || UNITS[x].stats[lvOf(1, x) - 1].pierce))[0] || strongest(dps)) : strongest(dps);
@@ -596,7 +598,7 @@ function cpuThinkSmart(dt, o) {
     for (const k of order) if (lvOf(1, k) < LV_MAX && P.coin >= upCost(1, k) + o.reserve && upPrio(k) > 0) { if (levelUp(1, k)) return; }
   }
   // 5) 攻める
-  const foeEcon = B.units.filter(u => u.side === 0 && u.hp > 0 && isPassive(u.d)).length;
+  const foeEcon = B.units.filter(u => u.side === 0 && u.hp > 0 && isPassive(u.d)).length, foeCoin = B.units.filter(u => u.side === 0 && u.hp > 0 && u.d.coin).length;
   // 相手がマーチャントを重ねているとき(turtle): 戦うキャラを Lv3 まで上げて、コインを守りのためにとっておく(相手が一気に出してきたら、上の「守る」で使う)
   if (o.turtle && foeEcon >= o.turtle) {
     for (const k of fight.slice().sort((a, b) => upPrio(b) - upPrio(a))) if (lvOf(1, k) < LV_MAX && P.coin >= upCost(1, k) + 120) { if (levelUp(1, k)) return; }
@@ -607,10 +609,18 @@ function cpuThinkSmart(dt, o) {
     const sc = cpuLaneScore(l, L[l], o, A) + B.rng() * (o.push ? 40 : 120);
     if (sc > ps) { ps = sc; pl = l; }
   }
-  A.pushLane = pl;
+  // ばらばらに攻める(たつや、2026-12-08): 相手がマーチャントなどで稼いでいたら(自分の4体にマーチャントがいなければ、はじめの spreadOpen 秒も)、
+  // 3本に順番に、安い戦うキャラを出す(1か所に固まると、雷やタンク1体で止められるため。ためていると、稼ぐ相手のほうが強くなるため)
+  const spread = o.spread && (foeCoin >= o.spread || B.t < o.spreadOpen && !deck.includes('merchant'));
+  if (spread) {
+    const ls = [0, 1, 2].filter(l => cpuTarget(l) >= 0);
+    if (ls.length) { A.rot = ((A.rot || 0) + 1) % ls.length; pl = ls[A.rot]; }
+  }
+  A.pushLane = pl; A.supLane = pl;
   const I = L[pl];
   // 押す波: 壁がいなければタンク。タンクがいればアタッカー・回復
   let k = null;
+  if (spread) { k = (I.myFight >= 2 && support(I)) || cheapest(fight.filter(x => UNITS[x].role !== 'sup' && UNITS[x].role !== 'heal')) || null; if (k) { spawn(1, k, pl); return; } if (P.coin < 120) return; }
   if (!I.myTank && tanks.length) { k = strongest(tanks); if (!k && o.push && tanks.some(t => !(P.cd[t] > 1.5))) return; }   // タンク待ち
   if (!k) k = support(I);
   if (!k) k = strongest(dps);

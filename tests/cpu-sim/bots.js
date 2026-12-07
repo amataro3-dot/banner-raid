@@ -1,5 +1,5 @@
 // 自分側(side 0)のボット。いくつかの遊び方(三つ城: 道は3本。左右の道のまん中に中継所)
-// human 人っぽい / flag 中継所をねらう(前の「旗をねらう」) / focus 1本集中 / plan パラディン先 / stack マーチャントを重ねて、ためて一気に出す
+// human 人っぽい / flag 中継所をねらう(前の「旗をねらう」) / focus 1本集中 / plan パラディン先 / stack マーチャントを重ねて、ためて一気に出す / owner 持ち主の作戦(OWNER=1 で4体と雷を固定)
 function mkBots(A) {
   const { UNITS } = A;
   const fighting = k => !!UNITS[k] && !(UNITS[k].stats[0].coin || UNITS[k].stats[0].repair);
@@ -87,6 +87,53 @@ function mkBots(A) {
       if (P.coin < 250) st.rush = false;
     }
   }
-  return { human, flag, focus, plan, stack };
+  // 持ち主の作戦(2026-12-08): マーチャント・シノビ・ゴーレム・ヴァイキング + 雷(4体と呪文は呼ぶ側で決める。ほかの4体でも動く)。
+  // 敵が来た道にヴァイキング(なければゴーレム・シノビ)で耐える → 敵がかたまったら雷 → 安全ならマーチャントを Lv2 にして5体まで重ねる → ためて一気に出す
+  function owner(B, dt, st) {
+    const P = B.pl[0];
+    st.t = (st.t || 0) - dt; if (st.t > 0) return; st.t = 0.3;
+    // 雷: 自分の側に来た敵が多い道
+    if (P.spell === 'bolt' && A.canCast(0)) {
+      let bl = -1, bv = 0;
+      for (let l = 0; l < B.lanes; l++) { let v = 0; for (const u of B.units) if (u.side === 1 && u.lane === l && u.dg === null && !u.wall && fighting(u.k) && A.fromHome(0, u.p) <= 55) v += Math.min(u.hp, 250); if (v > bv) { bv = v; bl = l; } }
+      if (bv >= 550) { A.cast(0, bl); return; }
+    } else if (spell(B)) return;
+    strike(B, 2, 600);
+    const fight = P.deck.filter(fighting);
+    const tanksBy = ['viking', 'golem'].filter(k => fight.includes(k)).concat(fight.filter(k => UNITS[k].role === 'tank' && k !== 'viking' && k !== 'golem'));
+    // 守る
+    let dl = -1, dv = 0, near = false;
+    for (let l = 0; l < B.lanes; l++) {
+      if (!A.castleUp(0, l)) continue;
+      let th = 0, my = 0, tank = false;
+      for (const u of B.units) if (u.lane === l && u.dg === null) {
+        if (u.side === 1 && !u.wall && fighting(u.k) && A.fromHome(0, u.p) <= 60) th += u.hp;
+        if (u.side === 0 && fighting(u.k)) { my += u.hp; if (UNITS[u.k].role === 'tank') tank = true; }
+      }
+      if (th > 0) near = true;
+      if (th > my * 0.7 && th - my > dv) { dv = th - my; dl = l; st.tank = tank; }
+    }
+    if (dl >= 0) {
+      let k = st.tank ? null : tanksBy.find(k => A.canSpawn(0, k));
+      if (!k) k = fight.filter(k => A.canSpawn(0, k) && UNITS[k].role !== 'tank')[0] || tanksBy.find(k => A.canSpawn(0, k));
+      if (k) { A.spawn(0, k, dl); return; }
+      if (!st.tank) return;   // タンクが出せるまでコインをとっておく
+    }
+    const mine = B.units.filter(u => u.owner === 0 && u.k === 'merchant').length;
+    if (P.deck.includes('merchant') && !near) {
+      if (A.lvOf(0, 'merchant') < 2 && A.levelUp(0, 'merchant')) return;
+      if (mine < 5 && A.canSpawn(0, 'merchant')) { A.spawn(0, 'merchant', 1); return; }
+      if (mine >= 2 && A.lvOf(0, 'merchant') < 3 && A.levelUp(0, 'merchant')) return;
+    }
+    if (P.coin >= 1200) st.rush = true;
+    if (st.rush) {
+      let tl = 1, tv = 1e9; for (let l = 0; l < B.lanes; l++) { if (!tgtOK(B, l)) continue; const v = (A.castleUp(1, l) ? B.castle[1][l] : A.isSideLane(l) ? B.castle[1][1] : Math.min(...[0, 2].filter(x => A.castleUp(1, x)).map(x => B.castle[1][x]))) + (B.relay[l] && B.relay[l].own !== 0 ? 300 : 0); if (v < tv) { tv = v; tl = l; } }
+      const up = fight.filter(k => A.lvOf(0, k) < 3 && P.coin >= A.upCost(0, k) + 300); if (up.length) { A.levelUp(0, up[0]); return; }
+      const k = tanksBy.find(k => A.canSpawn(0, k) && !B.units.some(u => u.owner === 0 && u.k === k && u.lane === tl)) || fight.filter(k => A.canSpawn(0, k)).sort((a, b) => UNITS[b].cost - UNITS[a].cost)[0];
+      if (k) { A.spawn(0, k, tl); return; }
+      if (P.coin < 250) st.rush = false;
+    }
+  }
+  return { human, flag, focus, plan, stack, owner };
 }
 module.exports = { mkBots };
