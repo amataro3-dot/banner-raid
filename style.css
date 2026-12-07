@@ -177,16 +177,12 @@ body:has(.tbl) .foot{color:#fff3dc}
 .tname.foe{color:#c0392b}
 .intro .vs{margin:2px 0}
 .intro .tname{color:#8fc8ff}.intro .tname.foe{color:#ff9a8a}
-/* 案A: 盤の帯の上に立つ */
-.tla .team{background:#93b58c url(img/f-board.png) center/100% auto;border:4px solid #6b3f1f;border-radius:8px;box-shadow:0 4px 0 #4a2a12;padding:14px 4px 8px;margin:4px 0 10px}
-.tla .intro .team{width:94%}
-/* 案B: いまのカードの上(ふちなし) */
-.tlb .team{background:#fbf5e6;border:3px solid #6b3f1f;border-radius:10px;box-shadow:0 4px 0 #4a2a12;padding:12px 4px 8px;margin:4px 0 10px}
-.tlb .intro .team{background:transparent;border:0;box-shadow:none}
 /* 結果の画面 */
 body:has(.tbl) h1.rt{color:#fff7e6;text-shadow:0 2px 0 #5a3519,0 0 6px rgba(60,30,10,.6)}
 body:has(.tbl) .card.res{color:#3a2a1a;background:#fbf5e6;border:3px solid #6b3f1f;box-shadow:0 4px 0 #4a2a12}
 body:has(.tbl) .card.res .dim{color:#6b5a48}
+.tside .team{background:#fbf5e6;border:3px solid #6b3f1f;border-radius:10px;box-shadow:0 4px 0 #4a2a12;padding:12px 4px 8px;margin:4px 0 12px}
 .tside .tname{color:#fff3dc;text-shadow:0 1px 0 #5a3519,0 0 4px rgba(60,30,10,.6);text-align:left;margin:6px 4px 2px}
 .row2{display:flex;gap:10px}.row2 button{flex:1;margin:0}
-button.wood.sm{font-size:15px;padding:10px 8px}
+button.wood.sm{font-size:14px;padding:10px 20px;white-space:nowrap}
+button.wood.sm::before{left:7px}button.wood.sm::after{right:7px}
