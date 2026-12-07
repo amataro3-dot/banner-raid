@@ -1010,13 +1010,12 @@ function draw() {
   for (const b of bars) bigBar(...b);
 }
 /* ---------- キャラの絵と動き(見た目だけ。戦場の計算には使わない) ----------
-   - 自分のキャラは後ろ向き(img + '-b')、相手のキャラは前向き。後ろ向きの絵がないキャラは前向きのまま
+   - 自分のキャラは後ろ向き(img + '-b')、相手のキャラは前向き。後ろ向きの絵が読めるまでは前向き
    - 歩く: ぴょこぴょこ上下 + 少し左右にかたむく(おもちゃの歩き方) / 攻撃: 前に踏みこんで戻る(u.act)
    - やられた: 白く光って、少しうしろへ(u.hitT) / 倒れた: パタンと倒れて消える(VIZ.falls) */
 const VIZ = { m: new Map(), falls: [], t: 0, white: new Map() };
 let UNIT_H = 0.78;   // 人型キャラの背の高さ(道の幅に対する割合)
 function backImg(key) { const im = img(key + '-b'); return im.complete && im.naturalWidth ? im : null; }
-const BACK_KEYS = new Set(['knight', 'knight2', 'paladin', 'archer', 'archer2', 'sniper', 'sword', 'sword2', 'sword3', 'mage', 'mage2', 'frost', 'lancer', 'lancer2', 'lancer3', 'cleric', 'cleric2', 'shaman', 'golem', 'golem2', 'golem3', 'bard', 'bard2', 'bard3', 'merchant', 'merchant2', 'merchant3', 'engineer', 'engineer2', 'engineer3', 'shinobi', 'shinobi2', 'viking', 'viking2', 'viking3']);   // 後ろ向きの絵があるキャラ(テスト中)
 /* 白いシルエット(光るとき用) */
 function whiteOf(im) {
   let c = VIZ.white.get(im);
@@ -1030,7 +1029,7 @@ function whiteOf(im) {
 function unitDraw(u, vdt) {
   const mine = u.side === MS;
   let im = img(u.img);
-  if (mine && BACK_KEYS.has(u.img)) im = backImg(u.img) || im;
+  if (mine) im = backImg(u.img) || im;   // 後ろ向きの絵がまだ読めていなければ前向き
   const ok = im.complete && im.naturalWidth;
   const tall = ok && im.naturalHeight > im.naturalWidth * 0.75;   // 新しい人型の絵(前の顔だけの絵は 176×100 で横長)
   let w = SPR() * (u.d.size || 1), h = w * 100 / 176;
