@@ -109,6 +109,7 @@ const I18N = {
   '{n}本': ['{n}', '{n}개'],
   '道までドラッグして出撃': ['Drag onto a lane to send it out', '길까지 드래그해서 출격'],
   'まだ出せない': ['Not ready yet', '아직 출격할 수 없어요'],
+  '城がない道には出せない': ['Your castle on this lane has fallen', '성이 무너진 길에는 출격할 수 없어요'],
   // --- v=7(キャラ10体・レベル) ---
   '① 10体のキャラから4体を選ぶ': ['① Pick 4 of the 10 characters', '① 캐릭터 10명 중 4명을 고른다'],
   '⬆ でキャラのレベルを上げられる(Lv3まで)。4体は Lv3 で進化する': ['⬆ levels up a character (up to Lv3). Four of them evolve at Lv3', '⬆ 로 캐릭터 레벨을 올릴 수 있다 (Lv3까지). 4명은 Lv3에서 진화한다'],

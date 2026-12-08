@@ -3,7 +3,9 @@
 function mkBots(A) {
   const { UNITS } = A;
   const fighting = k => !!UNITS[k] && !(UNITS[k].stats[0].coin || UNITS[k].stats[0].repair);
-  const tgtOK = (B, l) => A.castleUp(1, l) || (A.isSideLane(l) ? A.castleUp(1, 1) : A.castleUp(1, 0) || A.castleUp(1, 2));   // その道の先に、たたく城がある
+  const ups = B => [0, 1, 2].slice(0, B.lanes).filter(l => A.castleUp(0, l));   // 出せる道(自分の城が残っている道。v=49)
+  const mLane = B => (A.castleUp(0, 1) ? 1 : ups(B)[0]);   // マーチャントを置く道(真ん中。落ちていたら残っている道)
+  const tgtOK = (B, l) => A.castleUp(0, l) && (A.castleUp(1, l) || (A.isSideLane(l) ? A.castleUp(1, 1) : A.castleUp(1, 0) || A.castleUp(1, 2)));   // 出せる道で、その先に、たたく城がある
   // 城の一撃: 自分の城の近くの敵が多い道(城が残っている道だけ)
   function strike(B, n, hp) {
     if (B.gauge[0] < A.STRIKE.charge) return;
@@ -30,7 +32,8 @@ function mkBots(A) {
     strike(B, 2);
     if (B.rng2() < 0.15) { const k = P.deck[Math.floor(B.rng2() * 4)]; A.levelUp(0, k); return; }
     const ks = P.deck.filter(k => A.canSpawn(0, k) && !(!fighting(k) && B.units.some(u => u.owner === 0 && u.k === k)));
-    if (ks.length) A.spawn(0, ks[Math.floor(B.rng2() * ks.length)], Math.floor(B.rng2() * B.lanes));
+    const ls = ups(B);
+    if (ks.length && ls.length) A.spawn(0, ks[Math.floor(B.rng2() * ks.length)], ls[Math.floor(B.rng2() * ls.length)]);
   }
   // 中継所をねらう: 0.5秒ごと。取れていない中継所の道か、敵が多い道へ。コインが余ればレベル上げ
   function flag(B, dt, st) {
@@ -49,7 +52,7 @@ function mkBots(A) {
     if (spell(B)) return;
     const P = B.pl[0];
     strike(B, 2);
-    const ln = tgtOK(B, 0) ? 0 : 1;
+    const ln = tgtOK(B, 0) ? 0 : tgtOK(B, 1) ? 1 : 2;
     const ks = P.deck.filter(k => A.canSpawn(0, k) && (fighting(k) || !B.units.some(u => u.owner === 0 && u.k === k)));
     if (ks.length) { A.spawn(0, ks[Math.floor(B.rng2() * ks.length)], ln); return; }
     if (B.t > 20) { const up = P.deck.filter(k => A.lvOf(0, k) < 3 && P.coin >= A.upCost(0, k) + 80); if (up.length) A.levelUp(0, up[0]); }
@@ -76,7 +79,7 @@ function mkBots(A) {
     const best = ks => ks.filter(k => A.canSpawn(0, k)).sort((a, b) => UNITS[b].cost - UNITS[a].cost)[0];
     if (dl >= 0) { const k = best(fight.filter(k => UNITS[k].role === 'tank')) || best(fight); if (k) { A.spawn(0, k, dl); return; } }
     if (A.lvOf(0, 'merchant') < 2 && A.levelUp(0, 'merchant')) return;
-    if (mine < 5 && A.canSpawn(0, 'merchant')) { A.spawn(0, 'merchant', 1); return; }
+    if (mine < 5 && A.canSpawn(0, 'merchant')) { A.spawn(0, 'merchant', mLane(B)); return; }
     if (mine >= 2 && A.lvOf(0, 'merchant') < 3 && A.levelUp(0, 'merchant')) return;
     // ためて一気に
     if (P.coin >= 1200) st.rush = true;
@@ -122,7 +125,7 @@ function mkBots(A) {
     const mine = B.units.filter(u => u.owner === 0 && u.k === 'merchant').length;
     if (P.deck.includes('merchant') && !near) {
       if (A.lvOf(0, 'merchant') < 2 && A.levelUp(0, 'merchant')) return;
-      if (mine < 5 && A.canSpawn(0, 'merchant')) { A.spawn(0, 'merchant', 1); return; }
+      if (mine < 5 && A.canSpawn(0, 'merchant')) { A.spawn(0, 'merchant', mLane(B)); return; }
       if (mine >= 2 && A.lvOf(0, 'merchant') < 3 && A.levelUp(0, 'merchant')) return;
     }
     if (P.coin >= 1200) st.rush = true;

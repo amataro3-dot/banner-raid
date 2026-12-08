@@ -36,6 +36,7 @@ const fromHome = (s, p) => (s === 0 ? p : LANE - p);   // 自分の城の前か�
 const clampP = p => Math.max(0, Math.min(LANE, p));
 const isSideLane = l => l === 0 || l === 2;
 const castleUp = (s, l) => B.castle[s][l] > 0;
+const upLanes = s => [0, 1, 2].slice(0, B.lanes).filter(l => castleUp(s, l));   // 自分のキャラを出せる道(城が残っている道)
 const fallenN = s => B.castle[s].filter(h => h <= 0).length;           // 落とされた城の数
 const castleSum = s => B.castle[s].reduce((a, h) => a + Math.max(0, h), 0);
 const joinP = s => (s === 0 ? LANE - BEND.join : BEND.join);           // 左右の道から曲がった道が、真ん中の道に入る所(真ん中の道が横へ曲がる所も同じ)
@@ -110,9 +111,10 @@ function canSpawn(p, k) {
 function spawn(p, k, lane) {
   if (!canSpawn(p, k)) return false;
   const P = B.pl[p], d = defOf(p, k), side = P.side;
+  lane = Math.max(0, Math.min(B.lanes - 1, lane | 0));
+  if (!castleUp(side, lane)) return false;   // 自分の城が落ちた道には出せない
   P.coin -= d.cost; P.spent += d.cost;
   P.cd[k] = d.cd * (1 - B.units.reduce((m, w) => (w.owner === p && w.hp > 0 && w.d.cdCut ? Math.max(m, w.d.cdCut) : m), 0));   // マーチャント Lv3
-  lane = Math.max(0, Math.min(B.lanes - 1, lane | 0));
   const n = d.squad || 1;   // シノビは何人かで出る(横にならべる)
   for (let i = 0; i < n; i++) {
     const x = n > 1 ? (i / (n - 1)) * 1.6 - 0.8 + (B.rng() - 0.5) * 0.2 : B.rng() * 2 - 1;
@@ -460,7 +462,8 @@ function cpuThinkEasy(dt) {
   cpuStrike((l, hp, n) => B.units.some(u => u.side === 0 && u.lane === l && u.dg === null && fromHome(1, u.p) <= 10));
   if (canCast(1) && B.rng() < 0.12) { cast(1, Math.floor(B.rng() * B.lanes)); return; }   // 呪文はたまに、でたらめな道に
   const ks = B.pl[1].deck.filter(k => canSpawn(1, k) && !((UNITS[k].stats[0].coin || UNITS[k].stats[0].repair) && B.units.some(u => u.side === 1 && u.k === k)));
-  if (ks.length && B.rng() < 0.7) spawn(1, ks[Math.floor(B.rng() * ks.length)], Math.floor(B.rng() * B.lanes));
+  const ls = upLanes(1);
+  if (ks.length && ls.length && B.rng() < 0.7) spawn(1, ks[Math.floor(B.rng() * ks.length)], ls[Math.floor(B.rng() * ls.length)]);
 }
 /* むずかしい・たつや の CPU(かしこい頭。v=26 → 三つ城)。o は AI_SMART の設定
    - 城の一撃: 届く範囲の敵の HP が多いとき・城がたたかれているときに、いちばん効く道へ
@@ -561,8 +564,8 @@ function cpuThinkSmart(dt, o) {
   // 1) 守る: 城に近い敵が、その道の味方より強い(城を1つ落とされたら、強めに・早めに守る)。そのつぎに自分の中継所
   const guard = lost ? o.lostGuard : o.guard, reach = lost ? 70 : 55;
   let dl = -1, dv = 0, relayDef = false;
-  for (let l = 0; l < B.lanes; l++) { const I = L[l]; const need = I.foeNear * guard - I.mine; if (I.front < reach && need > dv) { dv = need; dl = l; } }
-  if (dl < 0 && !lost) for (let l = 0; l < B.lanes; l++) { const I = L[l]; const need = I.foeRelay * 0.9 - I.myRelay; if (I.foeRelay > 0 && B.relay[l].hp < RELAY.max * 0.8 && need > dv) { dv = need; dl = l; relayDef = true; } }
+  for (let l = 0; l < B.lanes; l++) { if (!castleUp(1, l)) continue; const I = L[l]; const need = I.foeNear * guard - I.mine; if (I.front < reach && need > dv) { dv = need; dl = l; } }
+  if (dl < 0 && !lost) for (let l = 0; l < B.lanes; l++) { if (!castleUp(1, l)) continue; const I = L[l]; const need = I.foeRelay * 0.9 - I.myRelay; if (I.foeRelay > 0 && B.relay[l].hp < RELAY.max * 0.8 && need > dv) { dv = need; dl = l; relayDef = true; } }
   if (dl >= 0) {
     const I = L[dl]; A.supLane = dl;
     let k = null;
@@ -606,6 +609,7 @@ function cpuThinkSmart(dt, o) {
   }
   let pl = 1, ps = -Infinity;
   for (let l = 0; l < B.lanes; l++) {
+    if (!castleUp(1, l)) continue;   // 自分の城が落ちた道には出せない
     const sc = cpuLaneScore(l, L[l], o, A) + B.rng() * (o.push ? 40 : 120);
     if (sc > ps) { ps = sc; pl = l; }
   }
@@ -613,7 +617,7 @@ function cpuThinkSmart(dt, o) {
   // 3本に順番に、安い戦うキャラを出す(1か所に固まると、雷やタンク1体で止められるため。ためていると、稼ぐ相手のほうが強くなるため)
   const spread = o.spread && (foeCoin >= o.spread || B.t < o.spreadOpen && !deck.includes('merchant'));
   if (spread) {
-    const ls = [0, 1, 2].filter(l => cpuTarget(l) >= 0);
+    const ls = [0, 1, 2].filter(l => castleUp(1, l) && cpuTarget(l) >= 0);
     if (ls.length) { A.rot = ((A.rot || 0) + 1) % ls.length; pl = ls[A.rot]; }
   }
   A.pushLane = pl; A.supLane = pl;
@@ -642,6 +646,7 @@ function upPrio(k) {
 function cpuLane(defend) {
   let best = 1, bs = -Infinity;
   for (let l = 0; l < B.lanes; l++) {
+    if (!castleUp(1, l)) continue;   // 自分の城が落ちた道には出せない
     let threat = 0, mine = 0;
     for (const u of B.units) {
       const el = effLane(u);
@@ -893,6 +898,7 @@ function trySpell(lane) {
 }
 function trySpawn(k, lane) {
   lane = VL(lane);   // 画面の道 → 本当の道(相手側から見ているときは左右が逆)
+  if (!castleUp(B.pl[ME].side, lane)) { toast(T('城がない道には出せない')); return; }
   if (canSpawn(ME, k)) { act('s', k, lane); return; }
   if (B.pl[ME].coin < UNITS[k].cost) toast(T('コインが足りない'));
   else if (B.pl[ME].cd[k] > 0) toast(T('まだ出せない'));
@@ -989,6 +995,7 @@ function draw() {
   // 出撃するとき、道を光らせる
   for (let l = 0; l < B.lanes; l++) {
     const rx = laneX(l) - ROAD() / 2;
+    if (drag && !drag.spell && !castleUp(MS, VL(l))) continue;   // 城が落ちた道は光らせない(出せないため)
     const hot = drag && drag.lane === l;
     if (hot) { cx.fillStyle = 'rgba(255,240,200,.35)'; cx.fillRect(rx, 0, ROAD(), H); }
     if (drag) { cx.strokeStyle = hot ? '#fff' : 'rgba(120,80,40,.5)'; cx.setLineDash(hot ? [] : [6, 6]); cx.lineWidth = hot ? 3 : 2; cx.strokeRect(rx + 2, 2, ROAD() - 4, H - 4); cx.setLineDash([]); }
