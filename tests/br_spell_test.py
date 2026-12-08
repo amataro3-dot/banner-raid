@@ -32,7 +32,7 @@ def pick(pg, sp):
     pg.wait_for_selector(".ucard", timeout=10000)
     pg.wait_for_timeout(200)
     if pg.locator(".ucard.on").count() < 4:
-        for i in [0, 5, 10, 11]: pg.locator(".ucard").nth(i).click()   # ソード・ゴーレム・シノビ・ヴァイキング
+        for i in [0, 5, 10, 11]: pg.locator(".ucard").nth(i).click(); pg.click("#uiOk")   # v=50: タップで性能カード → 決定   # ソード・ゴーレム・シノビ・ヴァイキング
     pg.click(f'[data-sp="{sp}"]'); pg.wait_for_timeout(150)
     pg.click("#go")
 

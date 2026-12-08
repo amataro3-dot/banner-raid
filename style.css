@@ -186,3 +186,31 @@ body:has(.tbl) .card.res .dim{color:#6b5a48}
 .row2{display:flex;gap:10px}.row2 button{flex:1;margin:0}
 button.wood.sm{font-size:14px;padding:10px 20px;white-space:nowrap}
 button.wood.sm::before{left:7px}button.wood.sm::after{right:7px}
+
+/* キャラ選び: 性能カード(v=50) */
+.uinfo{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:14px;background:rgba(20,14,8,.55);animation:ovfade .15s ease-out}
+.uic{width:100%;max-width:360px;max-height:100%;overflow:auto;background:var(--card);color:var(--tx);border:3px solid var(--bd);border-radius:16px;padding:12px 14px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.uic.r-atk{border-color:var(--atk)}.uic.r-tank{border-color:var(--tank)}.uic.r-heal{border-color:var(--heal)}.uic.r-sup{border-color:var(--sup)}
+.uhd{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.uhd .nm{font-size:22px;font-weight:900}
+.uhd .rl{font-size:12px;font-weight:700;opacity:.8}
+.ulv{display:flex;align-items:center;justify-content:space-between;margin:6px 0 2px}
+.ulv button{margin:0;min-width:48px}
+.ulv>span{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:16px}
+.ulv .dots{display:flex;gap:5px}
+.ulv .dots i{width:8px;height:8px;border-radius:50%;background:var(--bd)}
+.ulv .dots i.on{background:var(--gold)}
+.uim{display:flex;justify-content:center;align-items:flex-end;height:130px;margin:4px 0}
+.uim img{height:100%;max-width:80%;object-fit:contain;image-rendering:pixelated}
+.uds{font-size:13px;line-height:1.45;margin:4px 0 8px}
+.ust{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+.ust th{text-align:left;font-weight:700;padding:3px 0;white-space:nowrap}
+.ust td{padding:3px 0 3px 8px}
+.ust td.v{text-align:right;white-space:nowrap}
+.ust td.br{text-align:right;letter-spacing:1px;color:var(--bd);white-space:nowrap}
+.ust td.br b{color:var(--gold);font-weight:400}
+.ust tr.up td.v{color:var(--heal);font-weight:800}
+.ucs{font-size:12px;opacity:.85;margin:8px 0 4px;text-align:center}
+.ufull{font-size:13px;font-weight:700;color:var(--ac);text-align:center;margin:4px 0}
+.ubt{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.ubt button{margin:0}

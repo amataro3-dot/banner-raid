@@ -30,7 +30,7 @@ def pick(pg):
     pg.wait_for_selector(".ucard", timeout=10000)
     pg.wait_for_timeout(200)
     if pg.locator(".ucard.on").count() < 4:
-        for i in [0, 1, 3, 4]: pg.locator(".ucard").nth(i).click()
+        for i in [0, 1, 3, 4]: pg.locator(".ucard").nth(i).click(); pg.click("#uiOk")   # v=50: タップで性能カード → 決定
     pg.click("#go")
 
 def play_for(pages, sec):

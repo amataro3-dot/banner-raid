@@ -737,6 +737,7 @@ async function netLeaveToEntry() { await netLeave(); netHome(); }
 /* online を渡すと、オンライン対戦のキャラ選び(CPU の強さ・道の数はなし。「決定」で net.js へ) */
 function draft(online) {
   stopLoop(); guardRoom(!!online);
+  const ui = $('uinfo'); if (ui) ui.remove();
   const cards = UNIT_KEYS.map(k => {
     const u = UNITS[k], on = picks.includes(k), a = u.stats[0], z = u.stats[2], evo = z.name !== a.name;
     return `<button class="ucard ${on ? 'on' : ''} r-${u.role}" data-k="${k}">
@@ -761,17 +762,56 @@ function draft(online) {
   ${online ? `<div class="dim small">${online.note || ''}</div>` : `<div class="seg"><span class="dim small lb">${T('CPUの強さ')}</span>${lv}</div>`}
   <button id="go" class="wide" ${picks.length === 4 ? '' : 'disabled'}>${online ? T('これで決定') : T('出陣！')}</button>
   <button id="back" class="sub">${online ? T('部屋を出る') : T('もどる')}</button>`;
-  app.querySelectorAll('.ucard').forEach(b => b.onclick = () => {
-    const k = b.dataset.k;
-    if (picks.includes(k)) picks = picks.filter(x => x !== k);
-    else if (picks.length < 4) picks.push(k);
-    else return;
-    const y = window.scrollY; draft(online); window.scrollTo(0, y);
-  });
+  // タップで性能カード(uinfo)。決定で選ぶ・はずすで外す(v=50)
+  app.querySelectorAll('.ucard').forEach(b => b.onclick = () => uinfo(b.dataset.k, 0, online));
   app.querySelectorAll('[data-sp]').forEach(b => b.onclick = () => { spell = b.dataset.sp; LS.set('br-spell', spell); const y = window.scrollY; draft(online); window.scrollTo(0, y); });
   app.querySelectorAll('[data-lv]').forEach(b => b.onclick = () => { cpuLevel = b.dataset.lv; LS.set('br-cpu', cpuLevel); const y = window.scrollY; draft(); window.scrollTo(0, y); });
   $('go').onclick = () => { LS.set('br-picks', picks.join(',')); LS.set('br-spell', spell); if (online) online.done(picks.slice(), spell); else play(); };
   $('back').onclick = () => (online ? netLeave() : home());
+}
+
+/* ---------- キャラ選び: 性能カード(v=50) ----------
+   キャラを1回タップすると出る。1枚に1つのレベル(◀ ▶ で Lv1〜Lv3)。そのレベルの絵・名前・説明・数字とバー。
+   下に「決定」(選んであれば「はずす」)と「キャンセル」。4体選んであるときは決定を押せない */
+const UI_ROWS = [   // [表示名, 値を出す関数, 文字にする関数, バーの形(sqrt = HP のように差が大きいもの)]
+  ['HP', a => a.hp, (a, v) => v + (a.squad ? ' ×' + T('{n}人', { n: a.squad }) : '')],
+  ['攻撃', a => a.dmg, (a, v) => v],
+  ['回復', a => a.heal, (a, v) => v + (a.healAll ? ' ' + T('(みんな)') : '')],
+  ['攻撃の速さ', a => (a.dmg || a.heal ? 1 / a.rate : 0), a => T('{s}秒に1回', { s: a.rate })],
+  ['射程', a => a.range, (a, v) => v],
+  ['足の速さ', a => a.spd, (a, v) => v],
+  ['コイン', a => a.coin, (a, v) => '+' + v + T('/秒')],
+  ['修理', a => a.repair, (a, v) => '+' + v + T('/秒')],
+];
+const UI_MAX = UI_ROWS.map(([, f]) => Math.max(...UNIT_KEYS.flatMap(k => UNITS[k].stats.map(a => f(a) || 0))));
+function uinfo(k, lv, online) {
+  const u = UNITS[k], a = u.stats[lv], pr = lv ? u.stats[lv - 1] : null, on = picks.includes(k), full = !on && picks.length >= 4;
+  const bar = (v, i) => { const r = i === 0 ? Math.sqrt(v / UI_MAX[i]) : v / UI_MAX[i], n = Math.max(1, Math.min(5, Math.round(r * 5))); return '<b>' + '■'.repeat(n) + '</b>' + '□'.repeat(5 - n); };
+  const rows = UI_ROWS.map(([nm, f, txt], i) => {
+    const v = f(a); if (!v) return '';
+    const up = pr && f(pr) !== v;
+    return `<tr class="${up ? 'up' : ''}"><th>${T(nm)}</th><td class="v">${txt(a, +(+v).toFixed(2))}${up ? ' ▲' : ''}</td><td class="br">${bar(v, i)}</td></tr>`;
+  }).join('');
+  const dots = [0, 1, 2].map(i => `<i class="${i === lv ? 'on' : ''}"></i>`).join('');
+  let box = $('uinfo'); if (!box) { box = document.createElement('div'); box.id = 'uinfo'; box.className = 'uinfo'; document.body.appendChild(box); }
+  box.innerHTML = `<div class="uic r-${u.role}">
+    <div class="uhd"><span class="nm">${T(a.name)}</span><span class="rl">${T(ROLE_NAME[u.role])}</span></div>
+    <div class="ulv"><button class="sub mini" data-d="-1" ${lv ? '' : 'disabled'}>◀</button><span><b>Lv${lv + 1}</b><span class="dots">${dots}</span></span><button class="sub mini" data-d="1" ${lv < 2 ? '' : 'disabled'}>▶</button></div>
+    <div class="uim"><img src="${imgSrc(a.img)}" alt=""></div>
+    <div class="uds">${lv ? '⬆ ' : ''}${T(a.desc)}</div>
+    <table class="ust">${rows}</table>
+    <div class="ucs">💰${u.cost}・${T('待ち時間')} ${u.cd}${T('秒')}${lv ? '・' + T('Lv{n}にする', { n: lv + 1 }) + ' 💰' + u.up[lv - 1] : ''}</div>
+    ${full ? `<div class="ufull">${T('4体まで。先に1体はずしてね')}</div>` : ''}
+    <div class="ubt"><button id="uiOk" class="${on ? 'sub' : ''}" ${full ? 'disabled' : ''}>${on ? T('はずす') : T('決定')}</button><button id="uiNo" class="sub">${T('キャンセル')}</button></div>
+  </div>`;
+  const close = () => box.remove();
+  box.onclick = ev => { if (ev.target === box) close(); };
+  box.querySelectorAll('[data-d]').forEach(b => b.onclick = () => uinfo(k, lv + +b.dataset.d, online));
+  $('uiNo').onclick = close;
+  $('uiOk').onclick = () => {
+    if (on) picks = picks.filter(x => x !== k); else if (picks.length < 4) picks.push(k); else return;
+    close(); const y = window.scrollY; draft(online); window.scrollTo(0, y);
+  };
 }
 
 /* ---------- 画面: 対戦 ---------- */
