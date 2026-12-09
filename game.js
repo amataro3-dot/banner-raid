@@ -790,7 +790,7 @@ function uinfo(k, lv, online) {
   const rows = UI_ROWS.map(([nm, f, txt], i) => {
     const v = f(a); if (!v) return '';
     const up = pr && f(pr) !== v;
-    return `<tr class="${up ? 'up' : ''}"><th>${T(nm)}</th><td class="v">${txt(a, +(+v).toFixed(2))}${up ? ' ▲' : ''}</td><td class="br">${bar(v, i)}</td></tr>`;
+    return `<tr class="${up ? 'rise' : ''}"><th>${T(nm)}</th><td class="v">${txt(a, +(+v).toFixed(2))}${up ? ' ▲' : ''}</td><td class="br">${bar(v, i)}</td></tr>`;
   }).join('');
   const dots = [0, 1, 2].map(i => `<i class="${i === lv ? 'on' : ''}"></i>`).join('');
   let box = $('uinfo'); if (!box) { box = document.createElement('div'); box.id = 'uinfo'; box.className = 'uinfo'; document.body.appendChild(box); }

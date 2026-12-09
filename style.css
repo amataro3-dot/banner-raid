@@ -209,7 +209,7 @@ button.wood.sm::before{left:7px}button.wood.sm::after{right:7px}
 .ust td.v{text-align:right;white-space:nowrap}
 .ust td.br{text-align:right;letter-spacing:1px;color:var(--bd);white-space:nowrap}
 .ust td.br b{color:var(--gold);font-weight:400}
-.ust tr.up td.v{color:var(--heal);font-weight:800}
+.ust tr.rise td.v{color:var(--heal);font-weight:800}
 .ucs{font-size:12px;opacity:.85;margin:8px 0 4px;text-align:center}
 .ufull{font-size:13px;font-weight:700;color:var(--ac);text-align:center;margin:4px 0}
 .ubt{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
